@@ -65,6 +65,7 @@ export const judgeDefaults = (): JudgeConfig => ({
 	enabled: true,
 	referenceAnswer: "",
 	targets: ["result"],
+	workspaceEvidence: true,
 	affectsOutcome: false,
 	passScore: 80,
 	timeoutMs: 60000,
@@ -129,6 +130,15 @@ export function JudgeEditor({
 							</Check>
 						))}
 					</Field>
+					{(mode === "full-task" || template) &&
+						config.targets.includes("result") && (
+							<Check
+								checked={config.workspaceEvidence === true}
+								onChange={(v) => set("workspaceEvidence", v)}
+							>
+								自动送审文件修改与平台复测证据
+							</Check>
+						)}
 					<CriteriaEditor
 						value={config.criteria ?? []}
 						onChange={(criteria) =>

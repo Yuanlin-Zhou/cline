@@ -13,6 +13,7 @@ import type {
 } from "./evaluation.js";
 import { parseFunctionCall } from "./function-call-config.js";
 import { parseHeaderConfig } from "./headers.js";
+import { parseReviewTests } from "./review-tests.js";
 import { parseWorkspace } from "./workspace.js";
 
 const DEFAULT_PROVIDER_ID = "cline";
@@ -225,6 +226,9 @@ function parseCase(value: unknown, index: number): EvalCase {
 		),
 		prompt,
 		cwd: readOptionalString(value.cwd, `${path}.cwd`),
+		...(value.reviewTests === undefined
+			? {}
+			: { reviewTests: parseReviewTests(value.reviewTests) }),
 		workspace: parseWorkspace(value.workspace, `${path}.workspace`),
 		fullTaskRuntime: parseFullTaskRuntime(
 			value.fullTaskRuntime,

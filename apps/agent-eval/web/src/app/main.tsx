@@ -1,7 +1,16 @@
+import {
+	AuditOutlined,
+	CodeOutlined,
+	FolderOpenOutlined,
+	MenuFoldOutlined,
+	MenuUnfoldOutlined,
+	ProfileOutlined,
+	SettingOutlined,
+} from "@ant-design/icons";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { App, ConfigProvider, Menu, Skeleton } from "antd";
+import { App, Button as AntButton, ConfigProvider, Menu, Skeleton } from "antd";
 import zhCN from "antd/locale/zh_CN";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
 	createHashRouter,
@@ -49,7 +58,30 @@ const Settings = lazy(() =>
 const Scorers = lazy(() =>
 	import("../features/scorers/page").then((m) => ({ default: m.ScorersPage })),
 );
+const destinations = [
+	{ key: "cases", label: "案例集", icon: <FolderOpenOutlined /> },
+	{ key: "runs", label: "评测批次", icon: <ProfileOutlined /> },
+	{ key: "verifiers", label: "验证脚本", icon: <CodeOutlined /> },
+	{ key: "scorers", label: "LLM 评分器", icon: <AuditOutlined /> },
+	{ key: "settings", label: "运行配置", icon: <SettingOutlined /> },
+];
+const sidebarPreference = "agent-eval.sidebar.collapsed";
 function Layout() {
+	const [collapsed, setCollapsed] = useState(() => {
+		try {
+			return localStorage.getItem(sidebarPreference) === "true";
+		} catch {
+			return false;
+		}
+	});
+	function toggleSidebar() {
+		setCollapsed(!collapsed);
+		try {
+			localStorage.setItem(sidebarPreference, String(!collapsed));
+		} catch {
+			/* Storage can be unavailable in restricted browsers. */
+		}
+	}
 	const route = useLocation();
 	const active = route.pathname.startsWith("/scorers")
 		? "scorers"
@@ -65,36 +97,54 @@ function Layout() {
 			<a className="SkipLink" href="#app">
 				跳转到主要内容
 			</a>
-			<header className="AppHeader">
-				<div className="AppHeader-inner">
-					<NavLink className="AppHeader-brand" to="/cases">
-						<span>
-							DevAgent <span className="brand-slash">/</span>{" "}
-							<strong>Agent Eval</strong>
-						</span>
+			<div className="eval-shell">
+				<aside className="eval-sidebar" data-collapsed={collapsed}>
+					<NavLink
+						className="sidebar-brand"
+						aria-label="DevAgent / Agent Eval"
+						to="/cases"
+						title="DevAgent / Agent Eval"
+					>
+						{collapsed ? (
+							"D"
+						) : (
+							<>
+								DevAgent <span>/ Agent Eval</span>
+							</>
+						)}
 					</NavLink>
-					<Menu
-						className="eval-navigation"
-						mode="horizontal"
-						selectedKeys={[active]}
-						items={[
-							["cases", "案例集"],
-							["runs", "评测批次"],
-							["verifiers", "验证脚本"],
-							["scorers", "LLM 评分器"],
-							["settings", "运行配置"],
-						].map(([key, label]) => ({
-							key,
-							label: <NavLink to={`/${key}`}>{label}</NavLink>,
-						}))}
-					/>
-				</div>
-			</header>
-			<main id="app" className="AppMain" tabIndex={-1}>
-				<Suspense fallback={<Skeleton active />}>
-					<Outlet />
-				</Suspense>
-			</main>
+					<nav id="global-navigation" aria-label="全局导航">
+						<Menu
+							mode="inline"
+							inlineCollapsed={collapsed}
+							selectedKeys={[active]}
+							items={destinations.map(({ key, label, icon }) => ({
+								key,
+								icon,
+								title: label,
+								label: <NavLink to={`/${key}`}>{label}</NavLink>,
+							}))}
+						/>
+					</nav>
+					<AntButton
+						className="sidebar-toggle"
+						type="text"
+						onClick={toggleSidebar}
+						aria-controls="global-navigation"
+						aria-expanded={!collapsed}
+						aria-label={collapsed ? "展开导航" : "收起导航"}
+						title={collapsed ? "展开导航" : "收起导航"}
+						icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+					>
+						{collapsed ? null : "收起导航"}
+					</AntButton>
+				</aside>
+				<main id="app" className="AppMain" tabIndex={-1}>
+					<Suspense fallback={<Skeleton active />}>
+						<Outlet />
+					</Suspense>
+				</main>
+			</div>
 		</NoticesProvider>
 	);
 }

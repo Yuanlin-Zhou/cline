@@ -5,6 +5,7 @@ export const judgeConfigValidator = {
 	additionalProperties: false,
 	properties: {
 		enabled: { bsonType: "bool" },
+		workspaceEvidence: { bsonType: "bool" },
 		referenceAnswer: { ...text, maxLength: 65536 },
 		rubric: { ...text, maxLength: 16384 },
 		criteria: {

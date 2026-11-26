@@ -120,6 +120,7 @@ export type FileEvidence = {
 	ref: string;
 };
 export type EvidenceManifest = {
+	reviewTestRefs?: string[];
 	version: 1;
 	complete: boolean;
 	eventsComplete: boolean;

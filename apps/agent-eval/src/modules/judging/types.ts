@@ -15,6 +15,7 @@ export type JudgeModel = HeaderConfig & {
 	baseUrl?: string;
 };
 export type JudgeConfig = {
+	workspaceEvidence?: boolean;
 	enabled: boolean;
 	referenceAnswer: string;
 	targets: Array<"result" | "trajectory">;

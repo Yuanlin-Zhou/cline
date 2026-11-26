@@ -64,6 +64,7 @@ export type EvalDefaults = HeaderConfig & {
 };
 
 export type EvalCase = HeaderConfig & {
+	reviewTests?: import("./review-tests.js").ReviewTest[];
 	fullTaskRuntime?: FullTaskRuntime;
 	badCase?: import("./case-origin.js").BadCase;
 	importSource?: import("./case-origin.js").ImportSource;

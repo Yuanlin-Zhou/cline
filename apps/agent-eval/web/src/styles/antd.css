@@ -6,11 +6,56 @@ body {
 	min-height: 100vh;
 	color: #1f2329;
 }
-.eval-navigation {
+.eval-shell {
+	display: flex;
+	align-items: flex-start;
+}
+.eval-sidebar {
+	position: sticky;
+	top: 0;
+	height: 100vh;
+	box-sizing: border-box;
+	display: flex;
+	flex-direction: column;
+	width: 192px;
+	flex-shrink: 0;
+	background: white;
+	border-inline-end: 1px solid #e4e8ed;
+}
+.eval-sidebar[data-collapsed="true"] {
+	width: 64px;
+}
+.sidebar-brand {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 5px;
+	height: 64px;
+	flex-shrink: 0;
+	color: #18212e;
+	font-weight: 700;
+	font-size: 17px;
+}
+.sidebar-brand span {
+	color: #626e7d;
+	font-size: 14px;
+	font-weight: 500;
+}
+.eval-sidebar nav {
+	overflow-y: auto;
+}
+.eval-sidebar .ant-menu {
+	width: 100%;
+	border-inline-end: 0;
+}
+.eval-sidebar .sidebar-toggle {
+	margin: auto 8px 12px;
+	color: #536171;
+}
+.eval-shell > .AppMain {
+	width: 100%;
 	flex: 1;
-	min-width: 0;
-	justify-content: flex-end;
-	background: transparent;
+	box-sizing: border-box;
 }
 .eval-card {
 	margin-bottom: 16px;
@@ -93,13 +138,6 @@ body {
 	overflow-wrap: anywhere;
 }
 @media (max-width: 700px) {
-	.AppHeader-inner {
-		flex-wrap: wrap;
-	}
-	.eval-navigation {
-		flex-basis: 100%;
-		justify-content: flex-start;
-	}
 	.Grading-goals {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}

@@ -110,6 +110,7 @@ export function parseJudgeConfig(
 			"timeoutMs",
 			"maxInputBytes",
 			"resultFiles",
+			"workspaceEvidence",
 		],
 		"llmJudge",
 	);
@@ -150,6 +151,15 @@ export function parseJudgeConfig(
 	return {
 		enabled,
 		referenceAnswer,
+		...(config.workspaceEvidence === undefined
+			? {}
+			: {
+					workspaceEvidence: flag(
+						config.workspaceEvidence,
+						false,
+						"自动送审材料",
+					),
+				}),
 		targets: targets as JudgeConfig["targets"],
 		rubric: text(config.rubric, "评分标准", 16384),
 		...(criteria?.length ? { criteria } : {}),

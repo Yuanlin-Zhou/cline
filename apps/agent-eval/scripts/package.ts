@@ -77,6 +77,7 @@ await writeFile(
 				"@cline/sdk": overrides["@cline/sdk"],
 				"@cline/llms": overrides["@cline/llms"],
 				mongodb: "6.21.0",
+				diff: "8.0.4",
 			},
 			overrides,
 			files: ["dist", "examples", "vendor", "README.md", "LICENSE"],

@@ -704,6 +704,22 @@ test("Ant Design rule removal, Judge activation and saved configuration roundtri
 		page.getByText("评分已停用，配置已保留", { exact: true }),
 	).toBeVisible();
 	await page.getByRole("button", { name: /^LLM 评分/ }).click();
+	await page.getByText("附加测试证据（可选） · 0 项", { exact: true }).click();
+	await page.getByRole("button", { name: "添加测试", exact: true }).click();
+	await page.getByLabel("测试文件", { exact: true }).fill("test_sort.py");
+	await page.getByLabel("pytest 测试 ID", { exact: true }).fill("test_order");
+	await page
+		.getByLabel("pytest 测试 ID", { exact: true })
+		.scrollIntoViewIfNeeded();
+	await page.screenshot({
+		path: testInfo.outputPath("review-test-config.png"),
+	});
+	await page
+		.locator(".ant-collapse-item")
+		.filter({ has: page.getByLabel("pytest 测试 ID") })
+		.getByRole("button", { name: "移除", exact: true })
+		.last()
+		.click();
 	for (const width of [1440, 1280]) {
 		await page.setViewportSize({ width, height: 900 });
 		await expect
@@ -1522,4 +1538,93 @@ test("compact batch summary keeps token counts, separate scorer groups and expor
 			() => document.documentElement.scrollWidth <= innerWidth,
 		),
 	).toBe(true);
+});
+
+test("full task without tests archives the same review evidence for official and trial scoring", async ({
+	page,
+	request,
+}, testInfo) => {
+	const { item } = await seed(request, "送审材料验收");
+	const config = {
+		enabled: true,
+		referenceAnswer: "Use Bun",
+		targets: ["result"],
+		workspaceEvidence: true,
+		model: {
+			providerId: defaults.providerId,
+			modelId: "ui-judge",
+			baseUrl: defaults.baseUrl,
+			apiKeyEnv: defaults.apiKeyEnv,
+		},
+	};
+	await send(
+		request,
+		`/api/cases/${item.id}`,
+		{
+			revision: item.revision,
+			defaults,
+			definition: {
+				...item.definition,
+				replayMode: "full-task",
+				llmJudge: config,
+			},
+		},
+		"PUT",
+	);
+	const run = await send(request, "/api/runs", { caseIds: [item.id] });
+	let detail: any;
+	await expect
+		.poll(
+			async () => {
+				detail = await (await request.get(`/api/runs/${run.id}`)).json();
+				return detail.status;
+			},
+			{ timeout: 60000 },
+		)
+		.toBe("completed");
+	const path = `/api/runs/${run.id}/items/${detail.items[0].id}/judge-scores`;
+	const formal = await (await request.get(path + "/official-input")).json();
+	expect(
+		formal.sources.find((s: any) => s.id === "review.changes").content
+			.testCount,
+	).toBe(0);
+	const trial = await send(request, path + "/preview", { config });
+	expect(trial.input.sources).toEqual(formal.sources);
+	await page.goto(`/#/run/${run.id}`);
+	await page.getByText("查看正式送审材料", { exact: true }).first().click();
+	const panel = page.getByLabel("完整任务送审证据").first();
+	await panel.getByText("工作区净修改", { exact: true }).click();
+	await expect(panel).toContainText("未配置平台复测");
+	await panel.screenshot({
+		path: testInfo.outputPath("official-review-input.png"),
+	});
+});
+
+test("desktop sidebar switches modules and remembers its width", async ({
+	page,
+}, testInfo) => {
+	await page.goto("/#/cases");
+	const nav = page.getByRole("navigation", { name: "全局导航" });
+	await expect(nav.getByRole("menuitem")).toHaveCount(5);
+	await nav.getByRole("link", { name: "评测批次" }).click();
+	await expect(page.getByRole("heading", { name: "评测批次" })).toBeVisible();
+	await page.screenshot({ path: testInfo.outputPath("expanded.png") });
+	const main = page.locator("main");
+	const expanded = await main.boundingBox();
+	await page.getByRole("button", { name: "收起导航" }).click();
+	await page.reload();
+	await expect(page.getByRole("button", { name: "展开导航" })).toBeVisible();
+	expect((await main.boundingBox())!.x).toBeLessThan(expanded!.x);
+	await nav.getByRole("menuitem").nth(3).click();
+	await expect(page).toHaveURL(/#\/scorers$/);
+	await expect(nav.locator(".ant-menu-item-selected")).toContainText(
+		"LLM 评分器",
+	);
+	await page.mouse.move(620, 550);
+	await page
+		.getByRole("heading", { name: "LLM 评分器", exact: true })
+		.waitFor();
+	await page.screenshot({ path: testInfo.outputPath("collapsed.png") });
+	await page.getByRole("button", { name: "展开导航" }).click();
+	await expect(nav.getByRole("link", { name: "案例集" })).toBeVisible();
 });

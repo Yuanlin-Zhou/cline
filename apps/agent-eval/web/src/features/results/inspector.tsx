@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Collapse, Empty, Space, Tag } from "antd";
 import { useEffect, useState } from "react";
 import { judgeResults } from "../../../../src/modules/judging/bindings";
+import type { JudgeInput } from "../../../../src/modules/judging/types";
 import { JUDGE_STATUS } from "../../../../src/modules/judging/types";
 import { api, useApi } from "../../api/client";
 import {
@@ -22,6 +23,7 @@ import {
 	Tabs,
 } from "../../components/ui";
 import { CriteriaResults } from "../judging/criteria";
+import { ReviewPreview } from "../judging/review-preview";
 import { MultiJudgeTrial } from "../judging/trial";
 import { useRunItem } from "../runs/use-run";
 import { VerifierTrial } from "../verifiers/trial";
@@ -121,6 +123,21 @@ export function ItemContent({ runId, item }: { runId: string; item: any }) {
 					<Tag>{JUDGE_STATUS[score.status]}</Tag>
 					<p>{score.rationale}</p>
 					<CriteriaResults result={score} />
+					{score.inputHash && (
+						<Collapse
+							items={[
+								{
+									key: "input",
+									label: "查看正式送审材料",
+									children: (
+										<OfficialReviewInput
+											path={`/api/runs/${runId}/items/${item.id}/judge-scores/official-input?bindingId=${encodeURIComponent(score.bindingId)}`}
+										/>
+									),
+								},
+							]}
+						/>
+					)}
 					<Collapse
 						items={[
 							{
@@ -510,5 +527,22 @@ function ConversationBlock({ block: b }: { block: any }) {
 			)}
 			{content}
 		</section>
+	);
+}
+
+function OfficialReviewInput({ path }: { path: string }) {
+	const query = useApi<JudgeInput>(path);
+	return (
+		<DataState query={query}>
+			{query.data && (
+				<>
+					<ReviewPreview input={query.data} />
+					<Disclosure>
+						<DisclosureTitle>完整输入</DisclosureTitle>
+						<JsonView value={query.data} />
+					</Disclosure>
+				</>
+			)}
+		</DataState>
 	);
 }

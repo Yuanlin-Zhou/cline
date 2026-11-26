@@ -1,6 +1,7 @@
 import { readEvidence } from "../evidence/evidence.js";
 import type { EvidenceManifest } from "../grading/types.js";
 import { frozenValidationInput } from "../grading/validation-context.js";
+import { appendReviewEvidence } from "./review-input.js";
 import type { JudgeConfig, JudgeInput, JudgeSource } from "./types.js";
 export const JUDGE_PROMPT_VERSION = "reference-judge-v1";
 export const judgePromptVersion = (config: { criteria?: unknown[] }) =>
@@ -156,6 +157,25 @@ export async function buildJudgeInput(
 		sources,
 		limitations: [...new Set(limitations)],
 	};
+	if (
+		config.workspaceEvidence &&
+		config.targets.includes("result") &&
+		ctx.case.replay_mode === "full-task"
+	) {
+		if (evidence.reviewTestRefs) {
+			const fits = await appendReviewEvidence(
+				directory,
+				evidence,
+				input,
+				config.maxInputBytes,
+			);
+			if (!fits)
+				throw new JudgeInputError(
+					"输入预算不足以容纳工作区变动摘要",
+					"input_too_large",
+				);
+		} else input.limitations.push("历史执行未采集完整任务自动送审材料");
+	}
 	if (Buffer.byteLength(JSON.stringify(input)) > config.maxInputBytes)
 		throw new JudgeInputError(
 			`送审材料超过 ${config.maxInputBytes} 字节，请缩小评分范围；未截断或自动摘要`,

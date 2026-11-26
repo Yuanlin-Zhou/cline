@@ -16,6 +16,7 @@ import { Alert, Box, Button, DataState, JsonView } from "../../components/ui";
 import { useRememberedState } from "../../hooks/remembered-state";
 import { CriteriaResults } from "./criteria";
 import { JudgeEditor, judgeDefaults } from "./editor";
+import { ReviewPreview } from "./review-preview";
 
 export function JudgeTrial({
 	runId,
@@ -109,6 +110,7 @@ export function JudgeTrial({
 			{preview && (
 				<Disclosure>
 					<DisclosureTitle>本次评分输入</DisclosureTitle>
+					<ReviewPreview input={preview.input} />
 					<JsonView value={preview.input} />
 				</Disclosure>
 			)}

@@ -12,6 +12,7 @@ export function judgeSummary(items: RunItem[]) {
 					b.config.model,
 					b.config.rubric,
 					b.config.targets,
+					b.config.workspaceEvidence ?? false,
 					b.config.passScore,
 					b.config.criteria,
 				]),

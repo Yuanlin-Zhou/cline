@@ -70,6 +70,20 @@ export const caseValidator = {
 				bsonType: "object",
 				required: ["id", "replayMode", "prompt", "history"],
 				properties: {
+					reviewTests: {
+						bsonType: "array",
+						maxItems: 20,
+						items: {
+							bsonType: "object",
+							required: ["file", "test", "group"],
+							additionalProperties: false,
+							properties: {
+								file: { bsonType: "string" },
+								test: { bsonType: "string" },
+								group: { enum: ["FAIL_TO_PASS", "PASS_TO_PASS"] },
+							},
+						},
+					},
 					badCase: {
 						bsonType: "object",
 						required: ["observedOutput"],

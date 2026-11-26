@@ -117,7 +117,7 @@ MongoDB 集成测试沿用 `EVAL_TEST_MONGODB_URI` 等既有开关，仅使用�
 
 ## 内网构建依赖
 
-UI 使用 `antd` 6.7.1 与 `@ant-design/icons` 6.3.4，完整版本树以仓库 `bun.lock` 为准。内网源码构建需将这两个包的完整依赖同步到内网 registry 或准备好的依赖目录；仍需 TypeScript/Vite 等开发依赖。组件样式和 SVG 图标随前端资源本地提供，不使用 CDN、在线字体或外部图标服务。已预构建的生产静态资源不需要运行时联网下载 Ant Design。
+UI 使用 `antd` 6.7.0（精确锁定） 与 `@ant-design/icons` 6.3.4，完整版本树以仓库 `bun.lock` 为准。内网源码构建需将这两个包的完整依赖同步到内网 registry 或准备好的依赖目录；仍需 TypeScript/Vite 等开发依赖。组件样式和 SVG 图标随前端资源本地提供，不使用 CDN、在线字体或外部图标服务。已预构建的生产静态资源不需要运行时联网下载 Ant Design。
 
 macOS 的 `node_modules` 不适用于 Windows 离线构建；须按目标 Windows 架构准备 Bun、Node 和包含对应构建工具二进制的依赖。此次 UI 迁移没有新增数据库或其他后台服务。
 

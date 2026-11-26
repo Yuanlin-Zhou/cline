@@ -41,6 +41,10 @@ import {
 	scoreWithJudge,
 } from "../judging/engine.js";
 import { judgePromptVersion } from "../judging/input.js";
+import {
+	collectReviewTests,
+	freezeReviewTests,
+} from "../judging/review-tests.js";
 import { gradeCase, preflight } from "./engine.js";
 import { killTree } from "./process.js";
 import type { EvidenceEvent } from "./types.js";
@@ -162,6 +166,10 @@ async function executeIsolated(input: {
 			: undefined,
 	);
 	const workspace = workspaceInfo.path;
+	const reviewTests =
+		definition.replayMode === "full-task"
+			? await freezeReviewTests(definition.reviewTests ?? [], secrets)
+			: [];
 	input.onWorkspace?.(workspace);
 	input.onUpdate?.({ workspace });
 	if (definition.replayMode === "full-task")
@@ -176,6 +184,7 @@ async function executeIsolated(input: {
 		cases: [
 			{
 				...definition,
+				reviewTests: undefined,
 				llmJudge: undefined,
 				llmJudges: undefined,
 				grading: undefined,
@@ -397,6 +406,14 @@ async function executeIsolated(input: {
 	);
 	if (definition.replayMode === "full-task")
 		await snapshot(workspace, directory, "artifacts", evidence, secrets);
+	if (definition.replayMode === "full-task")
+		evidence.reviewTestRefs = await collectReviewTests(
+			reviewTests,
+			directory,
+			evidence,
+			secrets,
+			signal,
+		);
 	await saveEvidence(
 		directory,
 		JSON.stringify(evidence, null, 2),

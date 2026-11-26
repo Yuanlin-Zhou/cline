@@ -48,6 +48,7 @@ import {
 } from "../../components/ui";
 import { useDraft } from "../../hooks/draft";
 import { TransferDialog } from "../catalog/page";
+import { ReviewTests } from "../judging/review-tests";
 import { HistoryTrials } from "../results/history-trials";
 import { InlineItemInspector } from "../results/inspector";
 import { useRun } from "../runs/use-run";
@@ -543,6 +544,14 @@ function CaseForm({
 												value={definition}
 												onChange={setDefinition}
 											/>
+											{definition.replayMode === "full-task" && (
+												<ReviewTests
+													value={definition.reviewTests ?? []}
+													onChange={(reviewTests) =>
+														setDefinition({ ...definition, reviewTests })
+													}
+												/>
+											)}
 											{judgeBindings(definition).some(
 												(b) => b.config.enabled,
 											) && (
