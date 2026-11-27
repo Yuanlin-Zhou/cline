@@ -16,11 +16,25 @@
 
 本地运行账号需要四个集合的业务 CRUD 和启动检查所需 listCollections 权限；管理员完成准备后，本地直接启动 Web，不再运行 mongo:prepare。
 
+## 从 ddf8f3d 升级到 55ff3bc
+
+适用于已部署上一版四个集合及其标准校验器的内网环境。将 [本次增量升级命令](upgrade-ddf8f3d-to-55ff3bc.txt) 单独交给 DBA。确认首行数据库名称和集合名称后，在 mongosh 中依次执行两条完整的 `collMod`，每条确认返回 `ok: 1`。已有自定义校验规则的部署应先与文件中的完整 validator 合并，因 `collMod` 会替换整个 validator。
+
+| 集合 | 新增的可选字段 | 用途 |
+| --- | --- | --- |
+| agent_eval_cases | `definition.reviewTests` | 最多 20 项平台复测。每项必填字符串 `file`、`test` 和枚举 `group`，分组可取 `FAIL_TO_PASS` 或 `PASS_TO_PASS`。 |
+| agent_eval_cases | `definition.llmJudge.workspaceEvidence`、`definition.llmJudges[].config.workspaceEvidence` | 布尔值，分别控制单评分器配置和多评分器绑定快照是否启用完整任务自动送审证据。 |
+| agent_eval_llm_scorers | `config.workspaceEvidence` | 布尔值，在评分器模板中保存同一开关。 |
+
+本次升级仅更新上述两个集合的字段校验，已有文档无需回填。模块、验证脚本、索引均无变更。仅在内网尚未部署评分器集合时，改用新建文件中的评分器集合 `create` 命令；新库直接使用全量新建文件。
+
+升级后使用下文的 `listCollections` 查询核对这三个配置路径的 `workspaceEvidence` 均为布尔类型，且案例校验器包含 `reviewTests`。实际写入可用一个临时案例保存评分器配置并重新打开进行验证。
+
 ## 修改命令的权限与导入排查
 
 `update-collections.txt` 的四条命令均仅设置 `collMod`、`validator`、`validationLevel: "strict"` 和 `validationAction: "error"`，所需的 MongoDB 权限类型完全相同：目标集合上的 `collMod` action。校验器中字段多少、正则表达式或数值规则不会增加权限要求；四条命令均不需要建索引、删除集合或绕过文档校验的权限。
 
-授权资源分别为 `{ db: "agent_eval", collection: "agent_eval_cases" }`、`{ db: "agent_eval", collection: "agent_eval_modules" }` 和 `{ db: "agent_eval", collection: "agent_eval_verifiers" }`。若数据库或集合改名，应使用实际名称。仅有 cases 的集合级授权不代表可以修改其他三个集合；内网审批平台也可能单独限制目标集合。请由 DBA 将 modules 和 verifiers 的 `collMod` 授权范围或审批范围与 cases 对齐，而不是给本地应用增加 DDL 权限。
+授权资源分别为 `{ db: "agent_eval", collection: "agent_eval_cases" }`、`{ db: "agent_eval", collection: "agent_eval_modules" }` 、`{ db: "agent_eval", collection: "agent_eval_verifiers" }` 和 `{ db: "agent_eval", collection: "agent_eval_llm_scorers" }`。若数据库或集合改名，应使用实际名称。仅有 cases 的集合级授权不代表可以修改其他三个集合；内网审批平台也可能单独限制目标集合。请由 DBA 将 modules、verifiers 和 llm_scorers 的 `collMod` 授权范围或审批范围与 cases 对齐，而不是给本地应用增加 DDL 权限。
 
 MongoDB `code: 13 / Unauthorized` 是权限拒绝；`code: 121 / DocumentValidationFailure` 是写入文档未通过已有集合校验，属于不同问题。请保留命令返回的完整错误以区分；内网平台提示不一定等同于原生 MongoDB 错误。
 
