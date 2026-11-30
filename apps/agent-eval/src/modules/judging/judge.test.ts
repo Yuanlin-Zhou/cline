@@ -169,7 +169,7 @@ test("Judge schema preserves models and disabled values and rejects invalid scop
 		{ targets: ["result", "result"] },
 		{ passScore: 101 },
 		{ timeoutMs: 0 },
-		{ maxInputBytes: 1048577 },
+		{ maxInputTokens: -1 },
 		{ referenceAnswer: "" },
 		{ resultFiles: ["../a"] },
 		{ model: { providerId: "claude-code", modelId: "agent" } },
@@ -234,7 +234,7 @@ test("selected input scopes exclude the other material; file hashes and byte lim
 			buildJudgeInput(
 				dir,
 				a.evidence,
-				config({ referenceAnswer: "a".repeat(3000), maxInputBytes: 1024 }),
+				config({ referenceAnswer: "a".repeat(3000), maxInputTokens: 100 }),
 			),
 		).rejects.toThrow("超过");
 		await writeFile(path.join(dir, a.evidence.refs.at(-1)!.path), "tampered");
@@ -698,3 +698,29 @@ test(
 		}),
 	30000,
 );
+
+test("评分按 token 接受超过旧字节上限的完整工具轨迹，模型窗口独立生效", async () =>
+	temp(async (dir) => {
+		const { result, definition } = await archive(dir);
+		const payload = "hello world ".repeat(16000);
+		result.toolCalls = [
+			{ name: "read_files", input: { path: "large.txt" }, output: payload },
+		];
+		const evidence = manifest();
+		await freezeValidationInput({
+			directory: dir,
+			definition,
+			result,
+			evidence,
+			secrets: [],
+		});
+		const judge = config({ targets: ["trajectory"], maxInputTokens: 50000 });
+		const input = await buildJudgeInput(dir, evidence, judge);
+		expect(JSON.stringify(input)).toContain(payload);
+		await expect(
+			buildJudgeInput(dir, evidence, {
+				...judge,
+				model: { ...judge.model!, contextWindowTokens: 32000 },
+			}),
+		).rejects.toThrow("超过上下文窗口");
+	}));

@@ -9,6 +9,8 @@ export type CriterionResult = {
 
 import type { HeaderConfig } from "../../contracts/headers.js";
 export type JudgeModel = HeaderConfig & {
+	contextWindowTokens?: number;
+	tokenEncoding?: import("../../contracts/token-window.js").TokenEncoding;
 	providerId: string;
 	modelId: string;
 	apiKeyEnv?: string;
@@ -25,7 +27,7 @@ export type JudgeConfig = {
 	affectsOutcome: boolean;
 	passScore: number;
 	timeoutMs: number;
-	maxInputBytes: number;
+	maxInputTokens: number;
 	resultFiles: string[];
 };
 export type JudgeSource = {

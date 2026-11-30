@@ -129,8 +129,8 @@ export async function snapshot(
 			}
 			if (!entry.isFile()) throw new Error(`不支持的文件类型：${name}`);
 			const stat = await lstat(absolute);
-			if (files.length >= 5000 || total + stat.size > 100 * 1024 * 1024)
-				throw new Error("归档超过 5000 文件或 100 MiB 限额");
+			if (total + stat.size > 100 * 1024 * 1024)
+				throw new Error(`归档超过 100 MiB 容量，停止于：${name}`);
 			total += stat.size;
 			const bytes = await readFile(absolute);
 			if (

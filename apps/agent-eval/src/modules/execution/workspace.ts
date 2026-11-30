@@ -8,6 +8,8 @@ import {
 	realpath,
 	writeFile,
 } from "node:fs/promises";
+import { createWriteStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
 import path from "node:path";
 import type {
 	WorkspaceConfig,
@@ -32,40 +34,51 @@ export function within(root: string, target: string) {
 			!path.isAbsolute(relative))
 	);
 }
-export async function inventory(root: string): Promise<FileRecord[]> {
-	const files: FileRecord[] = [];
-	async function walk(directory: string) {
-		for (const entry of await readdir(directory, { withFileTypes: true })) {
-			if (entry.isSymbolicLink() || ignored.has(entry.name)) continue;
-			const absolute = path.join(directory, entry.name);
-			if (entry.isDirectory()) await walk(absolute);
-			else if (entry.isFile()) {
-				if (files.length >= 5000)
-					throw new Error("工作区超过 5000 个文件，请使用精简的案例 fixture");
-				const stat = await lstat(absolute);
-				if (stat.size > 10 * 1024 * 1024) {
-					files.push({
-						path: path.relative(root, absolute),
-						hash: `large:${stat.size}:${stat.mtimeMs}`,
-						size: stat.size,
-					});
-					continue;
-				}
-				const bytes = await readFile(absolute);
-				files.push({
+async function* inventory(
+	root: string,
+	directory = root,
+): AsyncGenerator<FileRecord> {
+	for (const entry of await readdir(directory, { withFileTypes: true })) {
+		if (entry.isSymbolicLink() || ignored.has(entry.name)) continue;
+		const absolute = path.join(directory, entry.name);
+		if (entry.isDirectory()) yield* inventory(root, absolute);
+		else if (entry.isFile()) {
+			const stat = await lstat(absolute);
+			if (stat.size > 10 * 1024 * 1024) {
+				yield {
 					path: path.relative(root, absolute),
-					hash: createHash("sha256").update(bytes).digest("hex"),
-					size: bytes.length,
-					text:
-						bytes.length <= 128 * 1024 && !bytes.includes(0)
-							? bytes.toString("utf8")
-							: undefined,
-				});
+					hash: `large:${stat.size}:${stat.mtimeMs}`,
+					size: stat.size,
+				};
+				continue;
 			}
+			const bytes = await readFile(absolute);
+			yield {
+				path: path.relative(root, absolute),
+				hash: createHash("sha256").update(bytes).digest("hex"),
+				size: bytes.length,
+				text:
+					bytes.length <= 128 * 1024 && !bytes.includes(0)
+						? bytes.toString("utf8")
+						: undefined,
+			};
 		}
 	}
-	await walk(root);
-	return files;
+}
+async function writeBaseline(directory: string, root: string) {
+	async function* json() {
+		yield "[";
+		let separator = "";
+		for await (const file of inventory(root)) {
+			yield separator + JSON.stringify(file);
+			separator = ",";
+		}
+		yield "]";
+	}
+	await pipeline(
+		json(),
+		createWriteStream(path.join(directory, "baseline.json")),
+	);
 }
 export async function prepareWorkspace(
 	directory: string,
@@ -89,13 +102,10 @@ export async function prepareWorkspace(
 		throw new Error("fixture 必须是目录");
 	await mkdir(destination, { recursive: true });
 	if (root) {
-		let count = 0;
 		await cp(root, destination, {
 			recursive: true,
 			filter: async (file) => {
 				if (file !== root && ignored.has(path.basename(file))) return false;
-				if (++count > 10000)
-					throw new Error("fixture 太大，请限制在 10000 个目录/文件以内");
 				if ((await lstat(file)).isSymbolicLink())
 					throw new Error(
 						"fixture 包含符号链接，请改用普通文件以保证工作区隔离",
@@ -104,10 +114,7 @@ export async function prepareWorkspace(
 			},
 		});
 	}
-	await writeFile(
-		path.join(directory, "baseline.json"),
-		JSON.stringify(await inventory(destination)),
-	);
+	await writeBaseline(directory, destination);
 	return destination;
 }
 export async function artifacts(directory: string) {
@@ -115,9 +122,11 @@ export async function artifacts(directory: string) {
 	const before: FileRecord[] = JSON.parse(
 		await readFile(path.join(directory, "baseline.json"), "utf8"),
 	);
-	const after = await inventory(root);
+	const current = new Map<string, { hash: string; size: number }>();
+	for await (const { path, hash, size } of inventory(root))
+		current.set(path, { hash, size });
 	const originals = new Map(before.map((f) => [f.path, f]));
-	const current = new Map(after.map((f) => [f.path, f]));
+
 	return [...new Set([...originals.keys(), ...current.keys()])]
 		.sort()
 		.map((name) => {
@@ -200,10 +209,7 @@ export async function prepareExecutionWorkspace(
 	let target: string;
 	if (config.mode === "direct") {
 		target = await directWorkspace(source, directory);
-		await writeFile(
-			path.join(directory, "baseline.json"),
-			JSON.stringify(await inventory(target)),
-		);
+		await writeBaseline(directory, target);
 	} else if (config.copyRoot) {
 		const root = await prospective(path.resolve(config.copyRoot));
 		const from = source ? await realpath(path.resolve(source)) : undefined;

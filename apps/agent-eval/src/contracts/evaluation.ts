@@ -50,6 +50,8 @@ export type ExecutionRuntimeRecord = {
 };
 
 export type EvalDefaults = HeaderConfig & {
+	contextWindowTokens?: number;
+	tokenEncoding?: import("./token-window.js").TokenEncoding;
 	fullTaskRuntime?: FullTaskRuntime;
 	providerId: string;
 	modelId: string;

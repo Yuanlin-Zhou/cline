@@ -35,6 +35,11 @@ export const judgeConfigValidator = {
 				modelId: text,
 				baseUrl: text,
 				apiKeyEnv: text,
+				contextWindowTokens: {
+					bsonType: ["int", "long", "double"],
+					minimum: 1,
+				},
+				tokenEncoding: { enum: ["cl100k_base", "o200k_base"] },
 				headers,
 				headersEnv: headers,
 			},
@@ -50,6 +55,7 @@ export const judgeConfigValidator = {
 			minimum: 1000,
 			maximum: 300000,
 		},
+		maxInputTokens: { bsonType: ["int", "long", "double"], minimum: 1 },
 		maxInputBytes: {
 			bsonType: ["int", "long", "double"],
 			minimum: 1024,

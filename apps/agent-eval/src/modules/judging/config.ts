@@ -1,8 +1,11 @@
+import {
+	parseTokenEncoding,
+	positiveTokens,
+} from "../../contracts/token-window.js";
 import { parseHeaderConfig } from "../../contracts/headers.js";
 import { safeRelative } from "../grading/schema.js";
 import type { JudgeConfig, JudgeModel } from "./types.js";
 
-const bytes = (value: string) => new TextEncoder().encode(value).length;
 function record(value: unknown, at: string): Record<string, unknown> {
 	if (!value || typeof value !== "object" || Array.isArray(value))
 		throw Error(`${at}: 必须是对象`);
@@ -19,10 +22,10 @@ function text(value: unknown, at: string, max: number, required = false) {
 	}
 	if (
 		typeof value !== "string" ||
-		bytes(value) > max ||
+		value.length > max ||
 		(required && !value.trim())
 	)
-		throw Error(`${at}: 请填写有效文字（最多 ${max} 字节）`);
+		throw Error(`${at}: 请填写有效文字（最多 ${max} 字符）`);
 	return value;
 }
 function number(
@@ -51,7 +54,16 @@ export function parseJudgeModel(value: unknown, complete = true): JudgeModel {
 	const model = record(value, "Judge 模型");
 	fields(
 		model,
-		["providerId", "modelId", "baseUrl", "apiKeyEnv", "headers", "headersEnv"],
+		[
+			"providerId",
+			"modelId",
+			"baseUrl",
+			"apiKeyEnv",
+			"contextWindowTokens",
+			"tokenEncoding",
+			"headers",
+			"headersEnv",
+		],
 		"Judge 模型",
 	);
 	const providerId =
@@ -87,6 +99,17 @@ export function parseJudgeModel(value: unknown, complete = true): JudgeModel {
 		modelId,
 		...(baseUrl ? { baseUrl } : {}),
 		...(apiKeyEnv ? { apiKeyEnv } : {}),
+		...(model.contextWindowTokens !== undefined
+			? {
+					contextWindowTokens: positiveTokens(
+						model.contextWindowTokens,
+						"上下文窗口",
+					),
+				}
+			: {}),
+		...(model.tokenEncoding !== undefined
+			? { tokenEncoding: parseTokenEncoding(model.tokenEncoding) }
+			: {}),
 		...parseHeaderConfig(model, "Judge 模型"),
 	};
 }
@@ -109,6 +132,7 @@ export function parseJudgeConfig(
 			"passScore",
 			"timeoutMs",
 			"maxInputBytes",
+			"maxInputTokens",
 			"resultFiles",
 			"workspaceEvidence",
 		],
@@ -167,13 +191,8 @@ export function parseJudgeConfig(
 		affectsOutcome: flag(config.affectsOutcome, false, "影响通过结果"),
 		passScore: number(config.passScore, 80, 0, 100, "及格分"),
 		timeoutMs: number(config.timeoutMs, 120000, 1000, 300000, "Judge 超时"),
-		maxInputBytes: number(
-			config.maxInputBytes,
-			131072,
-			1024,
-			1048576,
-			"Judge 输入上限",
-		),
+		maxInputTokens:
+			positiveTokens(config.maxInputTokens, "评分材料上限") ?? 128000,
 		resultFiles: resultFiles as string[],
 	};
 }

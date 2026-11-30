@@ -206,6 +206,8 @@ db.runCommand({
                   "bsonType": "object",
                   "additionalProperties": false,
                   "properties": {
+                    "contextWindowTokens": {"bsonType": ["int", "long", "double"], "minimum": 1},
+                    "tokenEncoding": {"enum": ["cl100k_base", "o200k_base"]},
                     "providerId": {
                       "bsonType": "string"
                     },
@@ -253,6 +255,7 @@ db.runCommand({
                   "minimum": 1000,
                   "maximum": 300000
                 },
+                "maxInputTokens": {"bsonType": ["int", "long", "double"], "minimum": 1},
                 "maxInputBytes": {
                   "bsonType": [
                     "int",
@@ -365,6 +368,8 @@ db.runCommand({
                         "bsonType": "object",
                         "additionalProperties": false,
                         "properties": {
+                          "contextWindowTokens": {"bsonType": ["int", "long", "double"], "minimum": 1},
+                          "tokenEncoding": {"enum": ["cl100k_base", "o200k_base"]},
                           "providerId": {
                             "bsonType": "string"
                           },
@@ -412,6 +417,7 @@ db.runCommand({
                         "minimum": 1000,
                         "maximum": 300000
                       },
+                      "maxInputTokens": {"bsonType": ["int", "long", "double"], "minimum": 1},
                       "maxInputBytes": {
                         "bsonType": [
                           "int",
@@ -1115,6 +1121,8 @@ db.runCommand({
               "bsonType": "object",
               "additionalProperties": false,
               "properties": {
+                "contextWindowTokens": {"bsonType": ["int", "long", "double"], "minimum": 1},
+                "tokenEncoding": {"enum": ["cl100k_base", "o200k_base"]},
                 "providerId": {
                   "bsonType": "string"
                 },
@@ -1162,6 +1170,7 @@ db.runCommand({
               "minimum": 1000,
               "maximum": 300000
             },
+            "maxInputTokens": {"bsonType": ["int", "long", "double"], "minimum": 1},
             "maxInputBytes": {
               "bsonType": [
                 "int",

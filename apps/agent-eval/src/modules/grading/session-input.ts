@@ -8,6 +8,7 @@ export async function readSessionInput(
 	sessionId: string,
 	active = false,
 	secrets: string[] = [],
+	maxBytes = 32 * 1024 * 1024,
 ) {
 	const unavailable = (
 		status: "pending" | "missing" | "unavailable",
@@ -37,21 +38,17 @@ export async function readSessionInput(
 			return unavailable("unavailable", "会话文件路径越界，未读取。");
 		handle = await open(target, "r");
 		const stat = await handle.stat();
-		if (!stat.isFile() || stat.size > 32 * 1024 * 1024)
+		if (!stat.isFile() || stat.size > maxBytes)
 			return unavailable(
 				"unavailable",
 				"会话文件超过 32 MiB 读取限制或不是普通文件，请在本地查看。",
 			);
-		const bytes = Buffer.alloc(stat.size + 1);
-		const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
-		if (bytesRead > stat.size)
+		const bytes = await handle.readFile();
+		if (bytes.length !== stat.size)
 			return unavailable("pending", "会话记录正在更新，请稍后重试。");
 		let raw: { messages?: unknown; sessionId?: unknown; updated_at?: unknown };
 		try {
-			raw = redactValue(
-				JSON.parse(bytes.subarray(0, bytesRead).toString("utf8")),
-				secrets,
-			);
+			raw = redactValue(JSON.parse(bytes.toString("utf8")), secrets);
 		} catch {
 			return unavailable(
 				active ? "pending" : "unavailable",

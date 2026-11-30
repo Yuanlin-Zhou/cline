@@ -123,6 +123,7 @@ export async function freezeValidationInput(input: {
 					result.sessionId,
 					false,
 					input.secrets,
+					Infinity,
 				)
 			: {
 					status: "missing",
@@ -245,13 +246,14 @@ export async function freezeValidationInput(input: {
 export async function frozenValidationInput(
 	directory: string,
 	evidence: EvidenceManifest,
+	maxBytes = 64 * 1024 * 1024,
 ): Promise<{ context: ValidationContext; sha256: string }> {
 	const ref = evidence.refs.find((r) => r.label === CONTEXT_LABEL);
 	if (!ref)
 		throw new Error(
 			"这次历史执行没有冻结的验证输入，请重新评测以生成输入；不会读取已变化的工作区",
 		);
-	const bytes = await readEvidence(directory, ref, 64 * 1024 * 1024);
+	const bytes = await readEvidence(directory, ref, maxBytes);
 	const context = JSON.parse(bytes.toString("utf8")) as ValidationContext;
 	if (context.context_version !== 2) throw new Error("验证输入版本无效");
 	return { context, sha256: ref.sha256 };

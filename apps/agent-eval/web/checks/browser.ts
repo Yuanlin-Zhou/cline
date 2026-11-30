@@ -1628,3 +1628,31 @@ test("desktop sidebar switches modules and remembers its width", async ({
 	await page.getByRole("button", { name: "展开导航" }).click();
 	await expect(nav.getByRole("link", { name: "案例集" })).toBeVisible();
 });
+
+test("案例长列表由页面统一滚动", async ({ page, request }, testInfo) => {
+	const { module } = await seed(request, "生产项目长列表");
+	for (let i = 0; i < 28; i++)
+		await send(request, "/api/cases", {
+			moduleId: module.id,
+			defaults,
+			definition: {
+				id: "生产项目集成测试-长案例名称-" + i,
+				history: [],
+				prompt: "test",
+				tags: ["长标签的案例"],
+			},
+		});
+	await page.goto("/#/cases/" + module.id);
+	const rows = page.locator(".CaseCatalog .ant-table-row");
+	await expect(rows).toHaveCount(29);
+	const last = rows.last().getByRole("button", { name: "运行" });
+	await rows.first().hover();
+	await page.mouse.wheel(0, 4000);
+	await expect(last).toBeInViewport();
+	expect(
+		await page
+			.locator(".CaseCatalog .TableWrap")
+			.evaluate((el) => el.scrollTop),
+	).toBe(0);
+	await page.screenshot({ path: testInfo.outputPath("long-catalog.png") });
+});

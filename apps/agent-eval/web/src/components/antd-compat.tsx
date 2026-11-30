@@ -73,7 +73,7 @@ export function DataTable({
 			pagination={false}
 			scroll={
 				className?.includes("CaseTable")
-					? { x: 1040 }
+					? undefined
 					: heads.length >= 5
 						? { x: 720 }
 						: undefined

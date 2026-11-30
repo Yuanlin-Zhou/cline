@@ -1,3 +1,4 @@
+import { checkWindow, taskReplyBudget } from "./token-budget.js";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { CORE_BUILD_VERSION } from "@cline/core";
@@ -122,6 +123,11 @@ async function runCase(input: {
 			evaluationId: randomUUID(),
 		});
 		const headers = request.headers;
+		const modelBudget = {
+			...defaults,
+			modelId: overrides.modelId ?? defaults.modelId,
+		};
+		const replyBudget = taskReplyBudget(defaults.contextWindowTokens);
 		const cwd = overrides.cwd
 			? path.resolve(overrides.cwd)
 			: resolveWorkspace(caseDefinition.cwd ?? defaults.cwd, suiteDirectory);
@@ -203,13 +209,15 @@ async function runCase(input: {
 					modelId: overrides.modelId ?? defaults.modelId,
 					apiKey: resolveApiKey(overrides.apiKeyEnv ?? defaults.apiKeyEnv),
 					baseUrl: defaults.baseUrl,
+					...(replyBudget ? { maxTokensPerTurn: replyBudget } : {}),
 					...(headers ? { headers } : {}),
-					...(request.dynamic
+					...(request.dynamic || defaults.contextWindowTokens
 						? {
 								providerConfig: {
 									providerId: overrides.providerId ?? defaults.providerId,
 									modelId: overrides.modelId ?? defaults.modelId,
-									fetch: request.fetch,
+									...(request.dynamic ? { fetch: request.fetch } : {}),
+									maxInputTokens: defaults.contextWindowTokens,
 								},
 							}
 						: {}),
@@ -228,6 +236,7 @@ async function runCase(input: {
 											tools?: { name: string }[];
 										};
 									}) => {
+										checkWindow(modelBudget, request, replyBudget);
 										runtimeRecord!.systemPrompt = request.systemPrompt;
 										runtimeRecord!.promptHash = createHash("sha256")
 											.update(request.systemPrompt)
@@ -237,6 +246,15 @@ async function runCase(input: {
 										);
 										runtimeRecord!.modelRequests++;
 										record();
+									},
+								},
+							}
+						: {}),
+					...(!resolved && defaults.contextWindowTokens
+						? {
+								hooks: {
+									beforeModel: ({ request }: { request: unknown }) => {
+										checkWindow(modelBudget, request, replyBudget);
 									},
 								},
 							}

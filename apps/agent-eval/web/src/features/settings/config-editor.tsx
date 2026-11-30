@@ -1,3 +1,4 @@
+import { ModelWindow } from "../../components/model-window";
 import { Card } from "antd";
 import type { ReactNode } from "react";
 import type { EvalDefaults } from "../../../../src/contracts/evaluation";
@@ -102,6 +103,10 @@ export function ConfigEditor({
 					onChange={(v) => field("modelId", v)}
 				/>
 			</Field>
+			<ModelWindow
+				value={value}
+				onChange={(settings) => onChange({ ...value, ...settings })}
+			/>
 
 			<Field
 				label="密钥环境变量名"
@@ -270,6 +275,10 @@ export function ConfigEditor({
 						onChange={(v) => field("modelId", v)}
 					/>
 				</Field>
+				<ModelWindow
+					value={value}
+					onChange={(settings) => onChange({ ...value, ...settings })}
+				/>
 				<Field label="Base URL">
 					<Text
 						aria-label="Base URL"

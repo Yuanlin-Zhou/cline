@@ -27,7 +27,7 @@
         "affectsOutcome": false,
         "passScore": 80,
         "timeoutMs": 120000,
-        "maxInputBytes": 131072,
+        "maxInputTokens": 131072,
         "resultFiles": []
       }
     }

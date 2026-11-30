@@ -1,3 +1,5 @@
+import { judgeRequest } from "./request.js";
+import { tokenCount } from "../execution/token-budget.js";
 import { readEvidence } from "../evidence/evidence.js";
 import type { EvidenceManifest } from "../grading/types.js";
 import { frozenValidationInput } from "../grading/validation-context.js";
@@ -21,7 +23,12 @@ export async function buildJudgeInput(
 	evidence: EvidenceManifest,
 	config: JudgeConfig,
 ): Promise<JudgeInput> {
-	const { context: ctx } = await frozenValidationInput(directory, evidence);
+	const maxInputTokens = config.maxInputTokens ?? 128000;
+	const { context: ctx } = await frozenValidationInput(
+		directory,
+		evidence,
+		Infinity,
+	);
 	const sources: JudgeSource[] = [],
 		limitations: string[] = [];
 	if (config.targets.includes("result")) {
@@ -37,12 +44,7 @@ export async function buildJudgeInput(
 			const artifact = evidence.artifacts.find((a) => a.path === file),
 				ref = evidence.refs.find((r) => r.id === artifact?.ref);
 			if (!artifact || !ref) throw new JudgeInputError(`缺少选定产物：${file}`);
-			if (artifact.size > 65536)
-				throw new JudgeInputError(
-					`产物 ${file} 超过 64 KiB，请缩小送审范围`,
-					"input_too_large",
-				);
-			const data = await readEvidence(directory, ref, 65536);
+			const data = await readEvidence(directory, ref, Infinity);
 			let content: string;
 			try {
 				content = new TextDecoder("utf-8", { fatal: true }).decode(data);
@@ -167,7 +169,8 @@ export async function buildJudgeInput(
 				directory,
 				evidence,
 				input,
-				config.maxInputBytes,
+				maxInputTokens,
+				config.model,
 			);
 			if (!fits)
 				throw new JudgeInputError(
@@ -176,10 +179,16 @@ export async function buildJudgeInput(
 				);
 		} else input.limitations.push("历史执行未采集完整任务自动送审材料");
 	}
-	if (Buffer.byteLength(JSON.stringify(input)) > config.maxInputBytes)
+	const used = tokenCount(JSON.stringify(input), config.model);
+	if (used > maxInputTokens)
 		throw new JudgeInputError(
-			`送审材料超过 ${config.maxInputBytes} 字节，请缩小评分范围；未截断或自动摘要`,
+			`送审材料 ${used} token，超过 ${maxInputTokens} token，请缩小评分范围；未截断或自动摘要`,
 			"input_too_large",
 		);
+	try {
+		judgeRequest(config, input);
+	} catch (error) {
+		throw new JudgeInputError((error as Error).message, "input_too_large");
+	}
 	return input;
 }

@@ -1,3 +1,5 @@
+import { tokenCount } from "../execution/token-budget.js";
+import type { JudgeModel } from "./types.js";
 import { createTwoFilesPatch } from "diff";
 import { readEvidence } from "../evidence/evidence.js";
 import type { EvidenceManifest, FileEvidence } from "../grading/types.js";
@@ -8,6 +10,7 @@ export async function appendReviewEvidence(
 	evidence: EvidenceManifest,
 	input: JudgeInput,
 	limit: number,
+	model?: JudgeModel,
 ) {
 	const refs = new Map(evidence.refs.map((r) => [r.id, r]));
 	const before = new Map(evidence.baseline.map((f) => [f.path, f]));
@@ -15,7 +18,7 @@ export async function appendReviewEvidence(
 	const paths = [...new Set([...before.keys(), ...after.keys()])]
 		.filter((p) => before.get(p)?.sha256 !== after.get(p)?.sha256)
 		.sort();
-	let remaining = limit - Buffer.byteLength(JSON.stringify(input)) - 320;
+	let remaining = limit - tokenCount(JSON.stringify(input), model) - 320;
 	let omitted = 0;
 	const add = (
 		id: string,
@@ -29,7 +32,7 @@ export async function appendReviewEvidence(
 			content,
 			completeness: complete ? "complete" : "partial",
 		};
-		const size = Buffer.byteLength(JSON.stringify(source)) + 1;
+		const size = tokenCount(JSON.stringify(source), model) + 1;
 		if (size > remaining) {
 			omitted++;
 			return false;

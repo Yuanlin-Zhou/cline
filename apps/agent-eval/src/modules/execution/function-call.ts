@@ -1,3 +1,4 @@
+import { checkWindow, taskReplyBudget } from "./token-budget.js";
 import { randomUUID } from "node:crypto";
 import type {
 	EvalCase,
@@ -103,6 +104,12 @@ export async function runFunctionCall(input: {
 			...history,
 			{ role: "user", content: definition.prompt },
 		];
+		const replyBudget = taskReplyBudget(defaults.contextWindowTokens);
+		checkWindow(
+			defaults,
+			{ messages, tools, tool_choice: toolChoice },
+			replyBudget,
+		);
 		const response = await request.fetch(
 			`${defaults.baseUrl!.replace(/\/$/, "")}/chat/completions`,
 			{
@@ -110,6 +117,7 @@ export async function runFunctionCall(input: {
 				headers: requestHeaders,
 				body: JSON.stringify({
 					model: defaults.modelId,
+					...(replyBudget ? { max_completion_tokens: replyBudget } : {}),
 					messages,
 					tools,
 					tool_choice: toolChoice,

@@ -1,3 +1,4 @@
+import { ModelWindow } from "../../components/model-window";
 import { useState } from "react";
 import type {
 	JudgeConfig,
@@ -44,6 +45,10 @@ export function JudgeModelEditor({
 						</Field>
 					),
 				)}
+				<ModelWindow
+					value={value}
+					onChange={(settings) => onChange({ ...value, ...settings })}
+				/>
 			</div>
 			<Disclosure>
 				<DisclosureTitle>Judge 自定义请求头</DisclosureTitle>
@@ -69,7 +74,7 @@ export const judgeDefaults = (): JudgeConfig => ({
 	affectsOutcome: false,
 	passScore: 80,
 	timeoutMs: 60000,
-	maxInputBytes: 262144,
+	maxInputTokens: 128000,
 	resultFiles: [],
 });
 export function JudgeEditor({
@@ -207,11 +212,11 @@ export function JudgeEditor({
 								onChange={(v) => set("timeoutMs", Number(v))}
 							/>
 						</Field>
-						<Field label="输入字节上限">
+						<Field label="送审材料上限（token）">
 							<Text
 								type="number"
-								value={config.maxInputBytes}
-								onChange={(v) => set("maxInputBytes", Number(v))}
+								value={config.maxInputTokens ?? 128000}
+								onChange={(v) => set("maxInputTokens", Number(v))}
 							/>
 						</Field>
 						{!template && mode === "full-task" && (

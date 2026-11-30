@@ -74,8 +74,12 @@ body {
 .eval-disclosure {
 	margin-bottom: 12px;
 }
-.eval-table,
-.eval-case-table {
+.CaseCatalog .TableWrap,
+.CaseCatalog .eval-case-table {
+	overflow: visible;
+	max-height: none;
+}
+.eval-table {
 	overflow-x: auto;
 }
 .eval-case-table .selected > td {

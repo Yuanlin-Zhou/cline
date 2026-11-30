@@ -1,3 +1,4 @@
+import { parseTokenEncoding, positiveTokens } from "./token-window.js";
 import { parseGrading } from "../modules/grading/schema.js";
 import { parseJudgeBindings } from "../modules/judging/bindings.js";
 import { parseJudgeConfig } from "../modules/judging/config.js";
@@ -160,6 +161,17 @@ function parseDefaults(value: unknown): EvalDefaults {
 			readOptionalString(defaults.modelId, "defaults.modelId") ??
 			DEFAULT_MODEL_ID,
 		apiKeyEnv: readOptionalString(defaults.apiKeyEnv, "defaults.apiKeyEnv"),
+		...(defaults.contextWindowTokens !== undefined
+			? {
+					contextWindowTokens: positiveTokens(
+						defaults.contextWindowTokens,
+						"上下文窗口",
+					),
+				}
+			: {}),
+		...(defaults.tokenEncoding !== undefined
+			? { tokenEncoding: parseTokenEncoding(defaults.tokenEncoding) }
+			: {}),
 		baseUrl: readOptionalString(defaults.baseUrl, "defaults.baseUrl"),
 		cwd: readOptionalString(defaults.cwd, "defaults.cwd"),
 		workspace: parseWorkspace(defaults.workspace, "defaults.workspace"),
