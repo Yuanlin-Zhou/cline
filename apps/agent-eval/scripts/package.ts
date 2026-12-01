@@ -53,6 +53,12 @@ for (const name of ["shared", "llms", "agents", "core", "sdk"]) {
 		`file:vendor/cline-${name}-${manifest.version}.tgz`;
 }
 
+await cp(
+	path.join(projectRoot, "resources"),
+	path.join(packageRoot, "resources"),
+	{ recursive: true },
+);
+
 const examplePath = path.join(packageRoot, "examples/basic.json");
 const example = JSON.parse(await readFile(examplePath, "utf8"));
 example.defaults.cwd = ".";
@@ -80,7 +86,14 @@ await writeFile(
 				diff: "8.0.4",
 			},
 			overrides,
-			files: ["dist", "examples", "vendor", "README.md", "LICENSE"],
+			files: [
+				"resources",
+				"dist",
+				"examples",
+				"vendor",
+				"README.md",
+				"LICENSE",
+			],
 		},
 		null,
 		2,

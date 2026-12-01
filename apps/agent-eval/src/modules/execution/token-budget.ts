@@ -1,5 +1,4 @@
-import { countTokens as o200k } from "gpt-tokenizer/encoding/o200k_base";
-import { countTokens as cl100k } from "gpt-tokenizer/encoding/cl100k_base";
+import { countEncodedTokens } from "./bpe.js";
 import type { TokenEncoding } from "../../contracts/token-window.js";
 
 type ModelBudget = {
@@ -13,9 +12,7 @@ export function tokenCount(text: string, model?: ModelBudget) {
 		(/^(gpt-4(?!o|\.1|\.5)|gpt-3\.5)/i.test(model?.modelId ?? "")
 			? "cl100k_base"
 			: "o200k_base");
-	return (encoding === "cl100k_base" ? cl100k : o200k)(text, {
-		disallowedSpecial: new Set(),
-	});
+	return countEncodedTokens(text, encoding);
 }
 
 export function checkWindow(model: ModelBudget, input: unknown, reserved = 0) {
