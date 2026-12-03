@@ -158,12 +158,37 @@ async function executeIsolated(input: {
 			),
 		);
 	};
+	const fullTask = definition.replayMode === "full-task";
+	const workspaceConfig = fullTask
+		? (definition.workspace ?? defaults.workspace)
+		: undefined;
+	const scanProgress = (stage: "baseline" | "artifacts") => (files: number) =>
+		input.onUpdate?.({
+			activity: {
+				type: "workspace.scan",
+				stage,
+				files,
+				at: new Date().toISOString(),
+			},
+		});
 	const workspaceInfo = await prepareExecutionWorkspace(
 		directory,
 		source,
-		definition.replayMode === "full-task"
-			? (definition.workspace ?? defaults.workspace)
-			: undefined,
+		workspaceConfig,
+		fullTask
+			? {
+					archive: { directory, output: "baseline", evidence, secrets },
+					onProgress: scanProgress("baseline"),
+					onCopyStart: () =>
+						input.onUpdate?.({
+							activity: {
+								type: "workspace.scan",
+								stage: "copy",
+								at: new Date().toISOString(),
+							},
+						}),
+				}
+			: {},
 	);
 	const workspace = workspaceInfo.path;
 	const reviewTests =
@@ -172,8 +197,6 @@ async function executeIsolated(input: {
 			: [];
 	input.onWorkspace?.(workspace);
 	input.onUpdate?.({ workspace });
-	if (definition.replayMode === "full-task")
-		await snapshot(workspace, directory, "baseline", evidence, secrets);
 	signal?.throwIfAborted();
 	input.onPhase?.("executing");
 	input.onUpdate?.({ phase: "executing" });
@@ -405,7 +428,15 @@ async function executeIsolated(input: {
 		evidence.refs,
 	);
 	if (definition.replayMode === "full-task")
-		await snapshot(workspace, directory, "artifacts", evidence, secrets);
+		await snapshot(
+			workspace,
+			directory,
+			"artifacts",
+			evidence,
+			secrets,
+			workspaceConfig?.evidenceExcludeDirs,
+			scanProgress("artifacts"),
+		);
 	if (definition.replayMode === "full-task")
 		evidence.reviewTestRefs = await collectReviewTests(
 			reviewTests,

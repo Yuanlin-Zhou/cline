@@ -59,3 +59,9 @@ Python/注册验收程序仍在归档副本或临时目录验证，不直接修�
 - SQLite 无需结构迁移；已有 MongoDB 部署升级后运行 `bun run mongo:prepare`，使新 workspace 配置符合集合校验器。
 
 `examples/workspace-execution/suite.json` 提供复制与直接方式的配置模板。先将示例中的目录替换为服务器实际路径，再导入；例子使用只读工具范围，仅展示工作区和文件读取，不主动要求写入文件。
+
+### 按工作区相对路径排除目录
+
+在「运行配置」或完整任务案例的「配置」中填写「排除目录」，每行一个相对于 cwd 的目录。API 使用 `workspace.evidenceExcludeDirs` 字符串数组，例如 `[".venv", "tools/python/venv"]`。支持 Windows 反斜杠。配置只匹配指定位置；其他模块下同名的 venv 仍会扫描。目录可以暂时不存在。
+
+复制模式跳过指定目录及其内容。直接模式保留磁盘上的原目录供 agent 使用。两种模式的基线、最终产物证据和文件差异都排除这些目录（包括任务中新建的目录）。已有案例沿用保存时的配置，工作区级覆盖规则保持一致。MongoDB 管理员可使用 update-collections.txt 更新集合校验器。

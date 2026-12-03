@@ -9,8 +9,10 @@ export type Activity = {
 		| "tool.update"
 		| "done"
 		| "error"
-		| "phase";
-	stage?: "judging";
+		| "phase"
+		| "workspace.scan";
+	stage?: "judging" | "copy" | "baseline" | "artifacts";
+	files?: number;
 	at: string;
 	iteration?: number;
 	toolName?: string;
@@ -75,6 +77,9 @@ export function activityLabel(activity: Activity): string {
 			return "模型执行结束";
 		case "error":
 			return "收到模型执行错误";
+		case "workspace.scan":
+			if (activity.stage === "copy") return "正在复制工作区";
+			return `${activity.stage === "baseline" ? "建立工作区基线" : "归档工作区产物"}：已扫描 ${activity.files ?? 0} 个文件`;
 		case "phase":
 			return activity.stage === "judging"
 				? "进入 LLM 评分阶段"

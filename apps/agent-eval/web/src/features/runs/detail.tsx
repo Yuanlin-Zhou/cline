@@ -1,3 +1,4 @@
+import { activityLabel } from "../../../../src/contracts/activity";
 import { useMutation } from "@tanstack/react-query";
 import { Button as AntButton, Dropdown, Empty } from "antd";
 import { useState } from "react";
@@ -257,6 +258,12 @@ function RunDetail({
 													{modeLabel(item.snapshot.definition.replayMode)} ·{" "}
 													{duration(item.result?.durationMs)}
 												</span>
+												{item.status === "running" &&
+													item.activity?.type === "workspace.scan" && (
+														<span className="RunItem-phase">
+															{activityLabel(item.activity)}
+														</span>
+													)}
 												{["queued", "running"].includes(item.status) &&
 													item.phase && (
 														<span className="RunItem-phase">

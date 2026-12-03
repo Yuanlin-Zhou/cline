@@ -483,3 +483,89 @@ test("direct repeated rounds use updated baselines; cancelling after a write ret
 		else process.env.EVAL_WORKSPACE_REPEAT_KEY = old;
 	}
 }, 90000);
+
+for (const mode of ["copy", "direct"] as const) {
+	test(`exact evidence directories: ${mode} prunes only configured subtrees in both snapshots`, async () => {
+		const root = await mkdtemp(path.join(os.tmpdir(), "evidence-scope-"));
+		try {
+			const source = path.join(root, "source");
+			const directory = path.join(root, "run");
+			await mkdir(directory);
+			for (const dir of ["service/venv", "other/venv", "service/venv2"]) {
+				await mkdir(path.join(source, dir), { recursive: true });
+				await writeFile(path.join(source, dir, "module.py"), dir);
+			}
+			const suite = parseEvalSuite({
+				defaults: {
+					workspace: {
+						mode,
+						evidenceExcludeDirs: ["service\\venv/", "./late"],
+					},
+				},
+				cases: [{ id: "x", prompt: "x" }],
+			});
+			const workspace = suite.defaults.workspace!;
+			expect(workspace.evidenceExcludeDirs).toEqual(["service/venv", "late"]);
+			const evidence = manifest();
+			const info = await prepareExecutionWorkspace(
+				directory,
+				source,
+				workspace,
+				{
+					archive: { directory, output: "baseline", evidence, secrets: [] },
+				},
+			);
+			expect(
+				await Bun.file(path.join(info.path, "service/venv/module.py")).exists(),
+			).toBe(mode === "direct");
+			const keep = ["other/venv/module.py", "service/venv2/module.py"];
+			const inventory = JSON.parse(
+				await readFile(path.join(directory, "baseline.json"), "utf8"),
+			);
+			expect(
+				inventory
+					.map((f: { path: string }) => f.path.split(path.sep).join("/"))
+					.sort(),
+			).toEqual(keep);
+			expect(evidence.baseline.map((f) => f.path).sort()).toEqual(keep);
+			await mkdir(path.join(info.path, "late"));
+			await writeFile(
+				path.join(info.path, "late", "secret"),
+				"ignored-credential",
+			);
+			await snapshot(
+				info.path,
+				directory,
+				"artifacts",
+				evidence,
+				["ignored-credential"],
+				workspace.evidenceExcludeDirs,
+			);
+			expect(evidence.complete).toBe(true);
+			expect(evidence.artifacts.map((f) => f.path).sort()).toEqual(keep);
+			expect(evidence.refs.length).toBe(4);
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	});
+}
+test("invalid evidence directory configuration fails before scanning", () => {
+	for (const invalid of [
+		"/env",
+		"C:\\env",
+		"\\\\server\\env",
+		"../env",
+		".",
+		"**/venv",
+		"",
+	]) {
+		expect(() =>
+			parseEvalSuite({
+				defaults: {
+					workspace: { mode: "direct", evidenceExcludeDirs: [invalid] },
+				},
+				cases: [{ id: "x", prompt: "x" }],
+			}),
+		).toThrow("evidenceExcludeDirs");
+	}
+});

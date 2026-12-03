@@ -1,10 +1,11 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
 	cp,
 	lstat,
 	mkdir,
 	readFile,
-	readdir,
+	rename,
+	rm,
 	realpath,
 	writeFile,
 } from "node:fs/promises";
@@ -15,16 +16,16 @@ import type {
 	WorkspaceConfig,
 	WorkspaceInfo,
 } from "../../contracts/workspace.js";
-import { readEvidence } from "../evidence/evidence.js";
+import {
+	excludedDirectory,
+	ignoredEntries,
+	readEvidence,
+	scanWorkspace,
+	type FileRecord,
+	type SnapshotTarget,
+} from "../evidence/evidence.js";
 import type { EvidenceManifest } from "../grading/types.js";
 
-const ignored = new Set([".git", "node_modules", ".cline", ".eval-data"]);
-export type FileRecord = {
-	path: string;
-	hash: string;
-	size: number;
-	text?: string;
-};
 export function within(root: string, target: string) {
 	const relative = path.relative(root, target);
 	return (
@@ -34,56 +35,45 @@ export function within(root: string, target: string) {
 			!path.isAbsolute(relative))
 	);
 }
-async function* inventory(
+type ScanOptions = {
+	dirs?: string[];
+	archive?: SnapshotTarget;
+	onProgress?: (files: number) => void;
+	onCopyStart?: () => void;
+};
+async function writeBaseline(
+	directory: string,
 	root: string,
-	directory = root,
-): AsyncGenerator<FileRecord> {
-	for (const entry of await readdir(directory, { withFileTypes: true })) {
-		if (entry.isSymbolicLink() || ignored.has(entry.name)) continue;
-		const absolute = path.join(directory, entry.name);
-		if (entry.isDirectory()) yield* inventory(root, absolute);
-		else if (entry.isFile()) {
-			const stat = await lstat(absolute);
-			if (stat.size > 10 * 1024 * 1024) {
-				yield {
-					path: path.relative(root, absolute),
-					hash: `large:${stat.size}:${stat.mtimeMs}`,
-					size: stat.size,
-				};
-				continue;
-			}
-			const bytes = await readFile(absolute);
-			yield {
-				path: path.relative(root, absolute),
-				hash: createHash("sha256").update(bytes).digest("hex"),
-				size: bytes.length,
-				text:
-					bytes.length <= 128 * 1024 && !bytes.includes(0)
-						? bytes.toString("utf8")
-						: undefined,
-			};
-		}
-	}
-}
-async function writeBaseline(directory: string, root: string) {
+	options: ScanOptions,
+) {
 	async function* json() {
 		yield "[";
 		let separator = "";
-		for await (const file of inventory(root)) {
+		for await (const file of scanWorkspace(
+			root,
+			options.dirs ?? [],
+			true,
+			options.archive,
+			options.onProgress,
+		)) {
 			yield separator + JSON.stringify(file);
 			separator = ",";
 		}
 		yield "]";
 	}
-	await pipeline(
-		json(),
-		createWriteStream(path.join(directory, "baseline.json")),
-	);
+	const temporary = path.join(directory, `baseline-${randomUUID()}.tmp`);
+	try {
+		await pipeline(json(), createWriteStream(temporary));
+		await rename(temporary, path.join(directory, "baseline.json"));
+	} finally {
+		await rm(temporary, { force: true });
+	}
 }
 export async function prepareWorkspace(
 	directory: string,
 	source?: string,
 	destination = path.join(directory, "workspace"),
+	options: ScanOptions = {},
 ): Promise<string> {
 	const root = source ? await realpath(path.resolve(source)) : undefined;
 	const candidate = await prospective(path.resolve(destination));
@@ -102,11 +92,17 @@ export async function prepareWorkspace(
 		throw new Error("fixture 必须是目录");
 	await mkdir(destination, { recursive: true });
 	if (root) {
+		options.onCopyStart?.();
+		const excluded = excludedDirectory(root, options.dirs ?? []);
 		await cp(root, destination, {
 			recursive: true,
 			filter: async (file) => {
-				if (file !== root && ignored.has(path.basename(file))) return false;
-				if ((await lstat(file)).isSymbolicLink())
+				if (file !== root && ignoredEntries.has(path.basename(file)))
+					return false;
+				const stat = await lstat(file);
+				if ((stat.isDirectory() || stat.isSymbolicLink()) && excluded(file))
+					return false;
+				if (stat.isSymbolicLink())
 					throw new Error(
 						"fixture 包含符号链接，请改用普通文件以保证工作区隔离",
 					);
@@ -114,7 +110,7 @@ export async function prepareWorkspace(
 			},
 		});
 	}
-	await writeBaseline(directory, destination);
+	await writeBaseline(directory, destination, options);
 	return destination;
 }
 export async function artifacts(directory: string) {
@@ -123,7 +119,7 @@ export async function artifacts(directory: string) {
 		await readFile(path.join(directory, "baseline.json"), "utf8"),
 	);
 	const current = new Map<string, { hash: string; size: number }>();
-	for await (const { path, hash, size } of inventory(root))
+	for await (const { path, hash, size } of scanWorkspace(root, [], true))
 		current.set(path, { hash, size });
 	const originals = new Map(before.map((f) => [f.path, f]));
 
@@ -205,11 +201,13 @@ export async function prepareExecutionWorkspace(
 	directory: string,
 	source: string | undefined,
 	config: WorkspaceConfig = { mode: "copy" },
+	scan: Omit<ScanOptions, "dirs"> = {},
 ): Promise<WorkspaceInfo> {
+	const options = { ...scan, dirs: config.evidenceExcludeDirs };
 	let target: string;
 	if (config.mode === "direct") {
 		target = await directWorkspace(source, directory);
-		await writeBaseline(directory, target);
+		await writeBaseline(directory, target, options);
 	} else if (config.copyRoot) {
 		const root = await prospective(path.resolve(config.copyRoot));
 		const from = source ? await realpath(path.resolve(source)) : undefined;
@@ -224,8 +222,8 @@ export async function prepareExecutionWorkspace(
 			throw Error("副本目录与本次运行数据目录不能相互包含");
 		await mkdir(root, { recursive: true });
 		await mkdir(target);
-		await prepareWorkspace(directory, source, target);
-	} else target = await prepareWorkspace(directory, source);
+		await prepareWorkspace(directory, source, target, options);
+	} else target = await prepareWorkspace(directory, source, undefined, options);
 	const info: WorkspaceInfo = {
 		mode: config.mode,
 		source: source ? await realpath(path.resolve(source)) : undefined,

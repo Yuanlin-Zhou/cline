@@ -61,7 +61,7 @@ export function Field({
 }: {
 	label: string;
 	children: ReactNode;
-	hint?: string;
+	hint?: ReactNode;
 }) {
 	const id = useId();
 	return (

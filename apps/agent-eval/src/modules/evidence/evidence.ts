@@ -10,11 +10,7 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import { safeRelative } from "../grading/schema.js";
-import type {
-	EvidenceManifest,
-	EvidenceRef,
-	FileEvidence,
-} from "../grading/types.js";
+import type { EvidenceManifest, EvidenceRef } from "../grading/types.js";
 
 export const CAPABILITIES = {
 	requested: false,
@@ -72,6 +68,7 @@ export async function saveEvidence(
 	data: string | Uint8Array,
 	label: string,
 	refs: EvidenceRef[],
+	digest = sha256(data),
 ) {
 	const id = randomUUID();
 	const file = `evidence/blobs/${id}`;
@@ -82,7 +79,7 @@ export async function saveEvidence(
 		label,
 		path: file,
 		size: Buffer.byteLength(data),
-		sha256: sha256(data),
+		sha256: digest,
 	});
 	return id;
 }
@@ -104,62 +101,159 @@ export async function readEvidence(
 		throw new Error("证据摘要不一致，可能已修改");
 	return bytes;
 }
-// Snapshot limits are explicit. Missing evidence never becomes evidence of absence.
+export type FileRecord = {
+	path: string;
+	hash: string;
+	size: number;
+	text?: string;
+};
+export type SnapshotTarget = {
+	directory: string;
+	output: "baseline" | "artifacts";
+	evidence: EvidenceManifest;
+	secrets: string[];
+};
+export const ignoredEntries = new Set([
+	".git",
+	"node_modules",
+	".cline",
+	".eval-data",
+]);
+
+export function excludedDirectory(root: string, dirs: string[]) {
+	const key = (value: string) =>
+		process.platform === "win32" ? value.toLowerCase() : value;
+	const excluded = new Set(dirs.map((dir) => key(dir.replaceAll("\\", "/"))));
+	return (file: string) =>
+		excluded.has(key(path.relative(root, file).split(path.sep).join("/")));
+}
+
+// A full task produces both the legacy inventory and its frozen evidence from the same reads.
+export async function* scanWorkspace(
+	root: string,
+	dirs: string[],
+	inventory: boolean,
+	archive?: SnapshotTarget,
+	onProgress?: (files: number) => void,
+): AsyncGenerator<FileRecord> {
+	const excluded = excludedDirectory(root, dirs);
+	let archiving = !!archive;
+	let total = 0;
+	let count = 0;
+	let lastUpdate = 0;
+	if (archive) archive.evidence[archive.output] = [];
+	function incomplete(error: unknown) {
+		if (!archiving || !archive) return;
+		archiving = false;
+		archive.evidence.complete = false;
+		archive.evidence.issues.push(String(error));
+	}
+	async function* walk(folder: string): AsyncGenerator<FileRecord> {
+		for (const entry of await readdir(folder, { withFileTypes: true })) {
+			if (!inventory && !archiving) return;
+			const absolute = path.join(folder, entry.name);
+			if ((entry.isDirectory() || entry.isSymbolicLink()) && excluded(absolute))
+				continue;
+			const relative = path.relative(root, absolute);
+			const name = relative.split(path.sep).join("/");
+			if (archiving && archive?.secrets.some((s) => s && name.includes(s)))
+				incomplete(new Error("文件路径含凭据，未归档"));
+			if (entry.isSymbolicLink()) {
+				incomplete(new Error(`证据包含符号链接：${name}`));
+				continue;
+			}
+			if (ignoredEntries.has(entry.name)) continue;
+			if (entry.isDirectory()) {
+				yield* walk(absolute);
+				continue;
+			}
+			if (!entry.isFile()) {
+				incomplete(new Error(`不支持的文件类型：${name}`));
+				continue;
+			}
+			const stat = await lstat(absolute);
+			if (archiving && total + stat.size > 100 * 1024 * 1024)
+				incomplete(new Error(`归档超过 100 MiB 容量，停止于：${name}`));
+			const large = stat.size > 10 * 1024 * 1024;
+			let bytes: Buffer | undefined;
+			if (archiving || (inventory && !large)) {
+				try {
+					bytes = await readFile(absolute);
+				} catch (error) {
+					// Large files only need metadata for the legacy inventory.
+					if (!inventory || !large) throw error;
+					incomplete(error);
+				}
+			}
+			const digest = bytes && sha256(bytes);
+			if (archiving && archive && bytes && digest) {
+				try {
+					total += bytes.length;
+					if (total > 100 * 1024 * 1024)
+						throw Error(`归档超过 100 MiB 容量，停止于：${name}`);
+					if (archive.secrets.some((s) => s && bytes.includes(Buffer.from(s))))
+						throw Error(`文件含凭据，未归档：${name}`);
+					const ref = await saveEvidence(
+						archive.directory,
+						bytes,
+						`${archive.output}/${name}`,
+						archive.evidence.refs,
+						digest,
+					);
+					archive.evidence[archive.output].push({
+						path: name,
+						sha256: digest,
+						size: bytes.length,
+						ref,
+					});
+				} catch (error) {
+					incomplete(error);
+				}
+			}
+			count++;
+			if (onProgress && Date.now() - lastUpdate >= 1000) {
+				onProgress(count);
+				lastUpdate = Date.now();
+			}
+			if (inventory)
+				yield {
+					path: relative,
+					hash: large ? `large:${stat.size}:${stat.mtimeMs}` : digest!,
+					size: large ? stat.size : bytes!.length,
+					text:
+						bytes && bytes.length <= 128 * 1024 && !bytes.includes(0)
+							? bytes.toString("utf8")
+							: undefined,
+				};
+		}
+	}
+	try {
+		yield* walk(root);
+		onProgress?.(count);
+	} catch (error) {
+		incomplete(error);
+		if (inventory) throw error;
+	}
+}
+
 export async function snapshot(
 	workspace: string,
 	directory: string,
 	output: "baseline" | "artifacts",
 	evidence: EvidenceManifest,
 	secrets: string[],
+	dirs: string[] = [],
+	onProgress?: (files: number) => void,
 ) {
-	const files: FileEvidence[] = [];
-	let total = 0;
-	const ignored = new Set([".git", "node_modules", ".cline", ".eval-data"]);
-	async function walk(folder: string) {
-		for (const entry of await readdir(folder, { withFileTypes: true })) {
-			const absolute = path.join(folder, entry.name);
-			const name = path.relative(workspace, absolute).replaceAll("\\", "/");
-			if (secrets.some((secret) => secret && name.includes(secret)))
-				throw new Error("文件路径含凭据，未归档");
-			if (entry.isSymbolicLink()) throw new Error(`证据包含符号链接：${name}`);
-			if (ignored.has(entry.name)) continue;
-			if (entry.isDirectory()) {
-				await walk(absolute);
-				continue;
-			}
-			if (!entry.isFile()) throw new Error(`不支持的文件类型：${name}`);
-			const stat = await lstat(absolute);
-			if (total + stat.size > 100 * 1024 * 1024)
-				throw new Error(`归档超过 100 MiB 容量，停止于：${name}`);
-			total += stat.size;
-			const bytes = await readFile(absolute);
-			if (
-				secrets.some((secret) => secret && bytes.includes(Buffer.from(secret)))
-			)
-				throw new Error(`文件含凭据，未归档：${name}`);
-			const ref = await saveEvidence(
-				directory,
-				bytes,
-				`${output}/${name}`,
-				evidence.refs,
-			);
-			files.push({
-				path: name,
-				sha256: sha256(bytes),
-				size: bytes.length,
-				ref,
-			});
-		}
+	for await (const _ of scanWorkspace(
+		workspace,
+		dirs,
+		false,
+		{ directory, output, evidence, secrets },
+		onProgress,
+	)) {
 	}
-	try {
-		await walk(workspace);
-	} catch (error) {
-		evidence.complete = false;
-		evidence.issues.push(String(error));
-	}
-	evidence[output] = files;
 }
-
 export async function materialize(
 	directory: string,
 	destination: string,

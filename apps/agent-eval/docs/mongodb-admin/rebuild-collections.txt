@@ -489,6 +489,7 @@ db.runCommand({
                     "direct"
                   ]
                 },
+                "evidenceExcludeDirs": { "bsonType": "array", "items": { "bsonType": "string", "minLength": 1 } },
                 "copyRoot": {
                   "bsonType": "string",
                   "minLength": 1
@@ -863,6 +864,7 @@ db.runCommand({
                     "direct"
                   ]
                 },
+                "evidenceExcludeDirs": { "bsonType": "array", "items": { "bsonType": "string", "minLength": 1 } },
                 "copyRoot": {
                   "bsonType": "string",
                   "minLength": 1

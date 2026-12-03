@@ -1656,3 +1656,57 @@ test("案例长列表由页面统一滚动", async ({ page, request }, testInfo)
 	).toBe(0);
 	await page.screenshot({ path: testInfo.outputPath("long-catalog.png") });
 });
+
+test("exact workspace exclusions persist in settings and full task editor", async ({
+	page,
+	request,
+}, testInfo) => {
+	const { module } = await seed(request, "精确工作区目录");
+	const item = await send(request, "/api/cases", {
+		moduleId: module.id,
+		defaults,
+		definition: { id: "排除目录测试", replayMode: "full-task", prompt: "test" },
+	});
+	for (const target of ["settings", "case"] as const) {
+		await page.goto(
+			target === "settings" ? "/#/settings" : `/#/case/${item.id}`,
+		);
+		const openConfig = async () => {
+			if (target === "case")
+				await page.getByRole("tab", { name: "配置", exact: true }).click();
+		};
+		await openConfig();
+		const input = page.getByLabel("排除目录", { exact: true });
+		await expect(input).toHaveValue("");
+		const save = page.getByRole("button", {
+			name: target === "settings" ? "保存运行配置" : "保存",
+			exact: true,
+		});
+		await page.getByRole("button", { name: ".venv", exact: true }).click();
+		await expect(input).toHaveValue(".venv");
+		await input.fill("../invalid");
+		await save.click();
+		await expect(
+			page.getByText(/只接受精确的工作区相对目录/).first(),
+		).toBeVisible();
+		await input.fill(".venv\nservices/backend/runtime/python/venv");
+		await Promise.all([
+			page.waitForResponse(
+				(r) =>
+					r.request().method() === "PUT" &&
+					r.ok() &&
+					r
+						.url()
+						.includes(target === "settings" ? "/api/settings" : "/api/cases/"),
+			),
+			save.click(),
+		]);
+		await page.reload();
+		await openConfig();
+		await expect(input).toHaveValue(
+			".venv\nservices/backend/runtime/python/venv",
+		);
+		await input.scrollIntoViewIfNeeded();
+		await page.screenshot({ path: testInfo.outputPath(`scope-${target}.png`) });
+	}
+});

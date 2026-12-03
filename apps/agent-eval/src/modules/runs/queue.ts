@@ -130,6 +130,7 @@ export class EvalQueue {
 											const last = recent.at(-1);
 											if (
 												last?.type === value.activity.type &&
+												last?.stage === value.activity.stage &&
 												last?.iteration === value.activity.iteration &&
 												last?.toolName === value.activity.toolName
 											)

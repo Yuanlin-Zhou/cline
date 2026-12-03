@@ -1,5 +1,5 @@
 import { ModelWindow } from "../../components/model-window";
-import { Card } from "antd";
+import { Button, Card } from "antd";
 import type { ReactNode } from "react";
 import type { EvalDefaults } from "../../../../src/contracts/evaluation";
 import { Disclosure, DisclosureTitle } from "../../components/antd-compat";
@@ -156,6 +156,62 @@ export function ConfigEditor({
 			</Field>
 		</>
 	);
+	const exclusionField = (
+		<Field
+			label="排除目录"
+			hint={
+				<>
+					每行一个相对于工作区根目录的精确路径。复制和证据扫描会跳过该目录。
+					<div>
+						添加根目录下的
+						{["venv", ".venv"].map((dir) => (
+							<Button
+								key={dir}
+								type="link"
+								size="small"
+								disabled={value.workspace?.evidenceExcludeDirs?.includes(dir)}
+								onClick={() =>
+									field("workspace", {
+										...(value.workspace ?? { mode: "copy" }),
+										evidenceExcludeDirs: [
+											...(value.workspace?.evidenceExcludeDirs ?? []).filter(
+												(s) => s.trim(),
+											),
+											dir,
+										],
+									})
+								}
+							>
+								{dir}
+							</Button>
+						))}
+					</div>
+				</>
+			}
+		>
+			<Text
+				multiline
+				rows={3}
+				aria-label="排除目录"
+				placeholder={".venv\nservices/api/venv"}
+				value={(value.workspace?.evidenceExcludeDirs ?? []).join("\n")}
+				onChange={(text) =>
+					field("workspace", {
+						...(value.workspace ?? { mode: "copy" }),
+						evidenceExcludeDirs: text.split(/\r?\n/),
+					})
+				}
+				onBlur={() => {
+					const dirs = value.workspace?.evidenceExcludeDirs;
+					if (dirs?.some((dir) => !dir.trim()))
+						field("workspace", {
+							...value.workspace!,
+							evidenceExcludeDirs: dirs.filter((dir) => dir.trim()),
+						});
+				}}
+			/>
+		</Field>
+	);
 	const environment = (
 		<div className="react-grid">
 			<Field label="工具权限">
@@ -187,10 +243,10 @@ export function ConfigEditor({
 				<Select
 					value={value.workspace?.mode ?? "copy"}
 					onChange={(v) =>
-						field(
-							"workspace",
-							v === "direct" ? { mode: "direct" } : { mode: "copy" },
-						)
+						field("workspace", {
+							mode: v === "direct" ? "direct" : "copy",
+							evidenceExcludeDirs: value.workspace?.evidenceExcludeDirs,
+						})
 					}
 					options={[
 						["copy", "复制后执行"],
@@ -198,6 +254,7 @@ export function ConfigEditor({
 					]}
 				/>
 			</Field>
+			{exclusionField}
 			{value.workspace?.mode !== "direct" && (
 				<Field label="副本保存根目录（可选）">
 					<Text
@@ -205,6 +262,7 @@ export function ConfigEditor({
 						onChange={(v) =>
 							field("workspace", {
 								mode: "copy",
+								evidenceExcludeDirs: value.workspace?.evidenceExcludeDirs,
 								...(v ? { copyRoot: v } : {}),
 							})
 						}
@@ -341,10 +399,10 @@ export function ConfigEditor({
 							<Select
 								value={value.workspace?.mode ?? "copy"}
 								onChange={(v) =>
-									field(
-										"workspace",
-										v === "direct" ? { mode: "direct" } : { mode: "copy" },
-									)
+									field("workspace", {
+										mode: v === "direct" ? "direct" : "copy",
+										evidenceExcludeDirs: value.workspace?.evidenceExcludeDirs,
+									})
 								}
 								options={[
 									["copy", "复制后执行"],
@@ -352,6 +410,7 @@ export function ConfigEditor({
 								]}
 							/>
 						</Field>
+						{exclusionField}
 						{value.workspace?.mode !== "direct" && (
 							<Field label="副本保存根目录（可选）">
 								<Text
@@ -359,6 +418,7 @@ export function ConfigEditor({
 									onChange={(v) =>
 										field("workspace", {
 											mode: "copy",
+											evidenceExcludeDirs: value.workspace?.evidenceExcludeDirs,
 											...(v ? { copyRoot: v } : {}),
 										})
 									}

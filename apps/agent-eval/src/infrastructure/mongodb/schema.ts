@@ -37,7 +37,11 @@ const workspaceValidator = {
 	bsonType: "object",
 	required: ["mode"],
 	additionalProperties: false,
-	properties: { mode: { enum: ["copy", "direct"] }, copyRoot: string },
+	properties: {
+		mode: { enum: ["copy", "direct"] },
+		copyRoot: string,
+		evidenceExcludeDirs: { bsonType: "array", items: string },
+	},
 };
 const integer = {
 	bsonType: ["int", "long", "double"],
