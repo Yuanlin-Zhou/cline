@@ -530,3 +530,35 @@ fieldset.replay-cards {
 .react-header-field {
 	display: contents;
 }
+
+.WorkspaceEnvironment {
+	row-gap: 14px;
+	margin-bottom: 18px;
+}
+.WorkspaceEnvironment .ant-form-item {
+	margin-bottom: 0;
+}
+.WorkspaceEnvironment > .ant-form-item:nth-child(5),
+.WorkspaceExclusions {
+	grid-column: 1 / -1;
+}
+.WorkspaceExclusions-heading, .WorkspaceExclusions-presets {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+.WorkspaceExclusions-heading {
+	justify-content: space-between;
+	flex-wrap: wrap;
+	margin-bottom: 6px;
+}
+.WorkspaceExclusions-presets span, .WorkspaceExclusions .form-hint {
+	color: #57606a;
+	font-size: 12px;
+}
+.WorkspaceExclusions textarea, .WorkspaceExclusions-presets button {
+	font-family: ui-monospace, monospace;
+}
+.WorkspaceExclusions .form-hint {
+	margin: 4px 0 0;
+}

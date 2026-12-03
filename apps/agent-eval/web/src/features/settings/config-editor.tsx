@@ -1,6 +1,6 @@
 import { ModelWindow } from "../../components/model-window";
 import { Button, Card } from "antd";
-import type { ReactNode } from "react";
+import { type ReactNode, useId } from "react";
 import type { EvalDefaults } from "../../../../src/contracts/evaluation";
 import { Disclosure, DisclosureTitle } from "../../components/antd-compat";
 import { HeadersEditor } from "../../components/headers";
@@ -156,64 +156,56 @@ export function ConfigEditor({
 			</Field>
 		</>
 	);
+	const exclusionId = useId();
+	const dirs = value.workspace?.evidenceExcludeDirs ?? [];
+	const setDirs = (evidenceExcludeDirs: string[]) =>
+		field("workspace", {
+			...(value.workspace ?? { mode: "copy" }),
+			evidenceExcludeDirs,
+		});
 	const exclusionField = (
-		<Field
-			label="排除目录"
-			hint={
-				<>
-					每行一个相对于工作区根目录的精确路径。复制和证据扫描会跳过该目录。
-					<div>
-						添加根目录下的
-						{["venv", ".venv"].map((dir) => (
-							<Button
-								key={dir}
-								type="link"
-								size="small"
-								disabled={value.workspace?.evidenceExcludeDirs?.includes(dir)}
-								onClick={() =>
-									field("workspace", {
-										...(value.workspace ?? { mode: "copy" }),
-										evidenceExcludeDirs: [
-											...(value.workspace?.evidenceExcludeDirs ?? []).filter(
-												(s) => s.trim(),
-											),
-											dir,
-										],
-									})
-								}
-							>
-								{dir}
-							</Button>
-						))}
-					</div>
-				</>
-			}
-		>
+		<div className="WorkspaceExclusions">
+			<div className="WorkspaceExclusions-heading">
+				<label htmlFor={exclusionId}>排除目录</label>
+				<div
+					className="WorkspaceExclusions-presets"
+					role="group"
+					aria-label="快捷添加根目录"
+				>
+					<span>快捷添加</span>
+					{["venv", ".venv"].map((dir) => (
+						<Button
+							key={dir}
+							size="small"
+							disabled={dirs.includes(dir)}
+							onClick={() => setDirs([...dirs.filter((s) => s.trim()), dir])}
+						>
+							{dir}
+						</Button>
+					))}
+				</div>
+			</div>
 			<Text
+				id={exclusionId}
 				multiline
-				rows={3}
-				aria-label="排除目录"
+				rows={2}
+				aria-describedby={exclusionId + "-hint"}
+				autoSize={{ minRows: 2 }}
 				placeholder={".venv\nservices/api/venv"}
-				value={(value.workspace?.evidenceExcludeDirs ?? []).join("\n")}
-				onChange={(text) =>
-					field("workspace", {
-						...(value.workspace ?? { mode: "copy" }),
-						evidenceExcludeDirs: text.split(/\r?\n/),
-					})
-				}
+				value={dirs.join("\n")}
+				onChange={(text) => setDirs(text.split(/\r?\n/))}
 				onBlur={() => {
-					const dirs = value.workspace?.evidenceExcludeDirs;
-					if (dirs?.some((dir) => !dir.trim()))
-						field("workspace", {
-							...value.workspace!,
-							evidenceExcludeDirs: dirs.filter((dir) => dir.trim()),
-						});
+					if (dirs.some((dir) => !dir.trim()))
+						setDirs(dirs.filter((dir) => dir.trim()));
 				}}
 			/>
-		</Field>
+			<p className="form-hint" id={exclusionId + "-hint"}>
+				每行填写一个相对于工作区根目录的路径。复制和扫描时跳过该目录。
+			</p>
+		</div>
 	);
 	const environment = (
-		<div className="react-grid">
+		<div className="react-grid WorkspaceEnvironment">
 			<Field label="工具权限">
 				<Select
 					value={value.tools ?? "read-only"}
@@ -254,7 +246,6 @@ export function ConfigEditor({
 					]}
 				/>
 			</Field>
-			{exclusionField}
 			{value.workspace?.mode !== "direct" && (
 				<Field label="副本保存根目录（可选）">
 					<Text
@@ -269,6 +260,7 @@ export function ConfigEditor({
 					/>
 				</Field>
 			)}
+			{exclusionField}
 		</div>
 	);
 	const headers = (
@@ -410,7 +402,6 @@ export function ConfigEditor({
 								]}
 							/>
 						</Field>
-						{exclusionField}
 						{value.workspace?.mode !== "direct" && (
 							<Field label="副本保存根目录（可选）">
 								<Text
@@ -425,6 +416,7 @@ export function ConfigEditor({
 								/>
 							</Field>
 						)}
+						{exclusionField}
 					</>
 				)}
 			</div>

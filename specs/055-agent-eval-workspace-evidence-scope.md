@@ -13,3 +13,5 @@
 - copy、direct、Windows 分隔符、近似与同名目录、执行中新建目录、旧配置、无效路径验证通过。评分回归和真实 SDK → 归档 → HTTP/CLI 导出通过。Windows 10 实机未验证。
 - Chromium 1440×900 下复核全局设置和完整任务编辑器的空值、快捷添加、无效输入、修改、保存与刷新回显。浏览器用例输出 scope-settings.png 和 scope-case.png 到 test-results/browser 下的用例目录。
 - 在 5,600 个文件的临时目录上用 direct 建立清单及基线证据，排除两个虚拟环境后保留 200 个文件；baseline.json 从 6,739,871 缩至 240,491 字节，单次耗时从 1067 降至 44 毫秒。具体耗时与文件系统相关。
+
+界面复核（2026-12-03）：案例配置的排除目录独占整行，输入框随路径行数增高，常用根目录按钮放在标签右侧。桌面 Chromium 复核了全局设置、复制与直接执行，以及无效路径纠正后的保存回显。浏览器用例生成 scope-settings.png、scope-case-copy.png 和 scope-case.png。

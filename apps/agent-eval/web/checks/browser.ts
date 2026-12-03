@@ -1706,6 +1706,22 @@ test("exact workspace exclusions persist in settings and full task editor", asyn
 		await expect(input).toHaveValue(
 			".venv\nservices/backend/runtime/python/venv",
 		);
+		if (target === "case") {
+			await expect(
+				page.getByText("副本保存根目录（可选）", { exact: true }),
+			).toBeVisible();
+			await page.screenshot({
+				path: testInfo.outputPath("scope-case-copy.png"),
+			});
+			await page.getByLabel("工作区方式", { exact: true }).click();
+			await page.getByText("直接在原目录执行", { exact: true }).last().click();
+			await expect(
+				page.getByText("副本保存根目录（可选）", { exact: true }),
+			).toBeHidden();
+			await expect(input).toHaveValue(
+				".venv\nservices/backend/runtime/python/venv",
+			);
+		}
 		await input.scrollIntoViewIfNeeded();
 		await page.screenshot({ path: testInfo.outputPath(`scope-${target}.png`) });
 	}
