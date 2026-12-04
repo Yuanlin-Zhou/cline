@@ -36,7 +36,7 @@ bun run mongo:prepare
 
 `mongo:prepare` explicitly creates/updates the three collections and their field validators. It never creates or drops custom indexes and does not rewrite existing documents. Existing incompatible documents must be fixed to the contract; they will produce a clear document error when read. `mongo:prepare --seed-modules` additionally creates the four default modules only in an empty catalog. When migrating an existing SQLite catalog, **do not seed modules first**, as newly generated UUIDs would conflict with the original module names.
 
-Use a preparation account with `createCollection` and `collMod` permissions; no index-management permissions are needed. The application account needs business CRUD access to the three collections and database `listCollections` access. It does not need `listIndexes`, collection options inspection, or DDL privileges. If a DBA has already created the collections, skip `mongo:prepare` locally and use the [native DBA commands](mongodb-admin/README.md) for future validator updates. Use the same database and collection names for the application and external generator. The database is one evaluation catalog; separate environments should use separate databases, with their own module UUIDs.
+Use a preparation account with `createCollection` and `collMod` permissions; no index-management permissions are needed. The application account needs business CRUD access to the three collections and database `listCollections` access. It does not need `listIndexes`, collection options inspection, or DDL privileges. If a DBA has already created the collections, skip `mongo:prepare` locally and use the [native DBA commands](mongodb-admin/README.md) when provisioning missing collections. Use the same database and collection names for the application and external generator. The database is one evaluation catalog; separate environments should use separate databases, with their own module UUIDs.
 
 ## Start the Web UI
 
@@ -120,4 +120,4 @@ Function-call cases may store normalized Chat Completions messages in `definitio
 
 ## LLM 评分器管理
 
-SPEC-042 增加 `agent_eval_llm_scorers` 集合和案例 `definition.llmJudges` 快照数组。升级时由管理员新建评分器集合、更新 cases 校验器；可使用 mongo:prepare 或 mongodb-admin 中对应 create/collMod 命令，无需删除已有数据。应用账号需新增评分器集合 CRUD 及集合名称查询权限；服务不会自动执行 DDL。旧单评分器案例和历史结果继续兼容。
+SPEC-042 增加 `agent_eval_llm_scorers` 集合和案例 `definition.llmJudges` 快照数组。已有普通集合升级时，由管理员使用 mongodb-admin 中的创建命令补齐缺少的评分器集合。应用账号需新增评分器集合 CRUD 及集合名称查询权限；服务不会自动执行 DDL。旧单评分器案例和历史结果继续兼容。

@@ -101,7 +101,7 @@ Python 新用法不需要再修改集合或增加索引；它写入现有 functi
 ## 先准备评测系统
 
 1. 升级评测系统到支持 SPEC-031 的版本。旧版本编辑会丢弃新字段，不可混用。
-2. 由 DBA 在**实际业务库**执行新版 `docs/mongodb-admin/update-collections.txt` 中 cases 对应的完整 `collMod`；首次建库使用 create 文件。本功能不改变 modules/verifiers 规则，不要求删除重建集合。
+2. 首次建库由 DBA 在实际业务库执行 `docs/mongodb-admin/create-collections.txt` 中对应集合的创建命令；已有普通集合直接使用。
 3. 数据库须支持事务（副本集或支持事务的分片集群）。模块必须已在评测系统创建，传入真实字符串 ID，不使用模块名称。模块 ID 可从评测系统 `GET /api/modules` 获取；来源任务 ID 与案例 UUID 不同。
 4. Python 账号只需集合存在检查的 `listCollections`、案例 `find/insert`、模块 `find/update`，不需要建索引、建表或 `collMod`。不存在集合时停止，不隐式创建。应用启动仍只检查集合存在。
 
