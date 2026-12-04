@@ -1,3 +1,4 @@
+import { TerminalTrace } from "./terminal-trace.js";
 import { checkWindow, taskReplyBudget } from "./token-budget.js";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
@@ -81,7 +82,7 @@ async function runCase(input: {
 	onDiagnostic?: (event: unknown) => void;
 }): Promise<EvalCaseResult> {
 	const { cline, caseDefinition, suite, overrides, suiteDirectory } = input;
-	if (caseDefinition.replayMode === "function-call")
+	if (caseDefinition.replayMode === "function-call") {
 		return runFunctionCall({
 			definition: caseDefinition,
 			defaults: {
@@ -91,9 +92,13 @@ async function runCase(input: {
 				...(overrides.apiKeyEnv ? { apiKeyEnv: overrides.apiKeyEnv } : {}),
 			},
 			signal: input.signal,
-			onSession: input.onSession,
+			onSession: (id) => {
+				input.onSession?.(id);
+				input.onDiagnostic?.({ type: "worker_stage", stage: "function_call" });
+			},
 			onText: input.onText,
 		});
+	}
 	if (!cline) throw new Error("SDK runtime unavailable");
 	const defaults = suite.defaults;
 	const sessionId = randomUUID();
@@ -111,6 +116,7 @@ async function runCase(input: {
 	let timedOut = false;
 	const timeout = setTimeout(() => {
 		timedOut = true;
+		input.onDiagnostic?.({ type: "worker_stage", stage: "sdk_timeout" });
 		void cline.stop(sessionId).catch(() => undefined);
 	}, timeoutMs);
 
@@ -195,6 +201,7 @@ async function runCase(input: {
 				})
 			: undefined;
 		try {
+			input.onDiagnostic?.({ type: "worker_stage", stage: "sdk_start" });
 			const result = await cline.start({
 				prompt: caseDefinition.prompt,
 				initialMessages: caseDefinition.history,
@@ -273,6 +280,7 @@ async function runCase(input: {
 				toolPolicies: buildToolPolicies(toolMode),
 			});
 
+			input.onDiagnostic?.({ type: "worker_stage", stage: "sdk_returned" });
 			if (timedOut) {
 				throw new Error(`evaluation timed out after ${timeoutMs}ms`);
 			}
@@ -336,6 +344,7 @@ async function runCase(input: {
 export async function runEvalSuite(input: {
 	suite: EvalSuite;
 	suitePath: string;
+	runId?: string;
 	overrides: CliOverrides;
 	onCaseStart?: (caseDefinition: EvalCase) => void;
 	onCaseComplete?: (result: EvalCaseResult) => void;
@@ -369,13 +378,20 @@ export async function runEvalSuite(input: {
 			judgeBindings(c).some((b) => b.config.enabled) ||
 			(c.replayMode === "full-task" &&
 				!!(c.workspace ?? suite.defaults.workspace)));
-	const cline = suite.cases.some(
+	const needsRuntime = suite.cases.some(
 		(c) => c.replayMode !== "function-call" && !shouldIsolate(c),
-	)
-		? await createEvaluationRuntime()
-		: undefined;
+	);
+	if (needsRuntime)
+		input.onDiagnostic?.({ type: "worker_stage", stage: "sdk_initializing" });
+	const cline = needsRuntime ? await createEvaluationRuntime() : undefined;
+	if (cline) input.onDiagnostic?.({ type: "worker_stage", stage: "sdk_ready" });
+	let directTrace: TerminalTrace | undefined;
 	const unsubscribe = cline?.subscribe((event) => {
-		if (event.type === "agent_event") input.onActivity?.(event.payload.event);
+		if (event.type === "agent_event") {
+			input.onActivity?.(event.payload.event);
+			directTrace?.progress(event.payload.event.type);
+			if (event.payload.event.type === "done") directTrace?.next("agent.done");
+		}
 		if (event.type === "agent_event") {
 			const value = event.payload.event;
 			if (
@@ -414,12 +430,18 @@ export async function runEvalSuite(input: {
 	});
 
 	const results: EvalCaseResult[] = [];
-	const gradingRunId = randomUUID();
+	const gradingRunId = input.runId ?? randomUUID();
 	try {
 		for (const caseDefinition of suite.cases) {
 			input.signal?.throwIfAborted();
 			onCaseStart?.(caseDefinition);
-			const result = shouldIsolate(caseDefinition)
+			const isolated = shouldIsolate(caseDefinition);
+			if (!isolated && !input.executionOnly)
+				directTrace = new TerminalTrace({
+					runId: gradingRunId,
+					caseId: caseDefinition.id,
+				});
+			const result = isolated
 				? await runIsolated({
 						definition: {
 							...caseDefinition,
@@ -472,16 +494,33 @@ export async function runEvalSuite(input: {
 						overrides,
 						suiteDirectory,
 						signal: input.signal,
-						onSession: input.onSession,
-						onDiagnostic: input.onDiagnostic,
+						onSession: (sessionId) => {
+							directTrace?.bind({ sessionId });
+							input.onSession?.(sessionId);
+						},
+						onDiagnostic: (event) => {
+							const record = event as { type?: string; stage?: string };
+							if (record.type === "worker_stage" && record.stage)
+								directTrace?.next(record.stage);
+							input.onDiagnostic?.(event);
+						},
 						onText: input.onText,
 					});
+			directTrace?.finish(result.status, result.error);
+			directTrace = undefined;
 			results.push(result);
 			onCaseComplete?.(result);
 		}
+	} catch (error) {
+		directTrace?.finish("error", error);
+		throw error;
 	} finally {
 		unsubscribe?.();
+		if (cline)
+			input.onDiagnostic?.({ type: "worker_stage", stage: "sdk_disposing" });
 		await cline?.dispose("evaluation finished");
+		if (cline)
+			input.onDiagnostic?.({ type: "worker_stage", stage: "sdk_disposed" });
 	}
 
 	const endedAt = new Date();

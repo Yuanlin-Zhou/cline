@@ -13,6 +13,7 @@ import { parseEvalSuite } from "../../contracts/schema.js";
 import { TransferError } from "../../modules/catalog/transfer.js";
 import { judgeBindings } from "../../modules/judging/bindings.js";
 import { preflightJudge } from "../../modules/judging/engine.js";
+import { terminalLine } from "../execution/terminal-trace.js";
 import { resolveFullTaskRuntime } from "../execution/full-task-runtime.js";
 
 export type RunInput = {
@@ -303,6 +304,12 @@ export class RunCommands {
 					this.repository.put("item", item.id, item);
 				}
 		})();
+		terminalLine("batch.queued", {
+			runId: run.id,
+			concurrency,
+			repeatCount,
+			items: sources.length * repeatCount,
+		});
 		return run;
 	}
 }

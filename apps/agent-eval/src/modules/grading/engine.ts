@@ -116,6 +116,7 @@ export async function gradeCase(input: {
 	signal?: AbortSignal;
 	secrets?: string[];
 	totalTimeoutMs?: number;
+	onRule?: (index: number, kind: string, result?: RuleResult) => void;
 }): Promise<Grade> {
 	const started = Date.now();
 	const deadline = started + (input.totalTimeoutMs ?? 180000);
@@ -143,7 +144,8 @@ export async function gradeCase(input: {
 		),
 	);
 	const results: RuleResult[] = [];
-	for (const rule of rules.rules) {
+	for (const [index, rule] of rules.rules.entries()) {
+		input.onRule?.(index + 1, rule.kind);
 		const start = Date.now();
 		const base: RuleResult = {
 			id: rule.id,
@@ -198,6 +200,8 @@ export async function gradeCase(input: {
 				message: String(error),
 				durationMs: Date.now() - start,
 			});
+		} finally {
+			input.onRule?.(index + 1, rule.kind, results.at(-1));
 		}
 	}
 	if (input.definition.assertions) {

@@ -13,6 +13,15 @@ test("real SDK worker → fixed evidence → grading → HTTP/CLI exports, witho
 	);
 	const fixture = path.join(directory, "fixture");
 	await mkdir(fixture);
+	// A project preload can keep Bun alive even after the SDK disposes.
+	await writeFile(
+		path.join(fixture, "bunfig.toml"),
+		'preload = ["./watch.ts"]',
+	);
+	await writeFile(
+		path.join(fixture, "watch.ts"),
+		'import { watch } from "node:fs"; if (process.argv[2]?.endsWith("suite.json")) watch(process.cwd(), () => {});',
+	);
 	await writeFile(path.join(fixture, "input.json"), '{"total":12}');
 	const previousKey = process.env.CLINE_GRADING_TEST_KEY;
 	process.env.CLINE_GRADING_TEST_KEY = "local-mock-credential";
@@ -139,6 +148,34 @@ test("real SDK worker → fixed evidence → grading → HTTP/CLI exports, witho
 				"insufficient",
 			]);
 			expect(item.result?.execution?.status).toBe("completed");
+			const trace = await readFile(
+				path.join(
+					directory,
+					"data",
+					"runs",
+					id,
+					item.id,
+					"evidence/diagnostics.jsonl",
+				),
+				"utf8",
+			);
+			const stages = trace
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line))
+				.filter((event) => event.type === "worker_stage")
+				.map((event) => event.stage);
+			expect(stages).toEqual([
+				"sdk_initializing",
+				"sdk_ready",
+				"sdk_start",
+				"sdk_returned",
+				"sdk_disposing",
+				"sdk_disposed",
+				"result_received",
+				"worker_exited",
+				"worker_closed",
+			]);
 			expect(item.result?.sessionId).toBeTruthy();
 			const ref = item.result!.grading!.results[0].evidenceRefs[0];
 			const evidence = await fetch(
@@ -271,6 +308,25 @@ test("real SDK worker → fixed evidence → grading → HTTP/CLI exports, witho
 		const report = JSON.parse(await readFile(outputPath, "utf8"));
 		expect(report.cases[0].grading.verdict).toBe("passed");
 		expect(cli.stderr).toContain("[workspace]");
+		const logs = cli.stderr
+			.split("\n")
+			.filter((line) => line.startsWith("[agent-eval] "));
+		expect(logs.join("\n")).not.toContain("local-mock-credential");
+		expect(logs.join("\n")).not.toContain(c.definition.prompt);
+		const rows = logs.map((line) =>
+			JSON.parse(line.slice("[agent-eval] ".length)),
+		);
+		expect(new Set(rows.map((row) => row.runId)).size).toBe(1);
+		for (const stage of [
+			"worker.result_received",
+			"worker.closed",
+			"grading.rule",
+			"result.save",
+			"report.write",
+		]) {
+			expect(rows.some((row) => row.stage === stage)).toBe(true);
+		}
+		expect(JSON.parse(cli.stdout).cases[0].status).toBe("passed");
 		expect(await readFile(path.join(fixture, "input.json"), "utf8")).toBe(
 			'{"total":12}',
 		);

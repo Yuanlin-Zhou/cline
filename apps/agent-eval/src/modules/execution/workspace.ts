@@ -40,12 +40,14 @@ type ScanOptions = {
 	archive?: SnapshotTarget;
 	onProgress?: (files: number) => void;
 	onCopyStart?: () => void;
+	onBaselineStart?: () => void;
 };
 async function writeBaseline(
 	directory: string,
 	root: string,
 	options: ScanOptions,
 ) {
+	options.onBaselineStart?.();
 	async function* json() {
 		yield "[";
 		let separator = "";

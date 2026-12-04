@@ -1,3 +1,4 @@
+import { TerminalTrace, errorFields } from "../execution/terminal-trace.js";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
@@ -52,7 +53,7 @@ import type { UploadedVerifier } from "./uploaded-verifiers.js";
 import { freezeValidationInput } from "./validation-context.js";
 import { materializeVerifiers, resolveVerifiers } from "./verifiers.js";
 
-async function executeIsolated(input: {
+type IsolatedInput = {
 	definition: EvalCase;
 	defaults: EvalDefaults;
 	directory: string;
@@ -65,7 +66,13 @@ async function executeIsolated(input: {
 	onWorkspace?: (workspace: string) => void;
 	onPhase?: (phase: "executing" | "verifying" | "judging") => void;
 	onUpdate?: (update: ExecutionUpdate) => void;
-}): Promise<EvalCaseResult> {
+};
+
+async function executeIsolated(
+	input: IsolatedInput,
+	trace: TerminalTrace,
+): Promise<EvalCaseResult> {
+	trace.next("preflight");
 	const { definition, defaults, directory, signal } = input;
 	if (definition.replayMode === "full-task")
 		definition.fullTaskRuntime = resolveFullTaskRuntime(definition, defaults);
@@ -162,7 +169,9 @@ async function executeIsolated(input: {
 	const workspaceConfig = fullTask
 		? (definition.workspace ?? defaults.workspace)
 		: undefined;
-	const scanProgress = (stage: "baseline" | "artifacts") => (files: number) =>
+	const scanProgress = (stage: "baseline" | "artifacts") => (files: number) => {
+		trace.next("workspace." + stage);
+		trace.progress("files:" + files);
 		input.onUpdate?.({
 			activity: {
 				type: "workspace.scan",
@@ -171,6 +180,8 @@ async function executeIsolated(input: {
 				at: new Date().toISOString(),
 			},
 		});
+	};
+	trace.next("workspace.prepare");
 	const workspaceInfo = await prepareExecutionWorkspace(
 		directory,
 		source,
@@ -179,18 +190,22 @@ async function executeIsolated(input: {
 			? {
 					archive: { directory, output: "baseline", evidence, secrets },
 					onProgress: scanProgress("baseline"),
-					onCopyStart: () =>
+					onBaselineStart: () => trace.next("workspace.baseline"),
+					onCopyStart: () => {
+						trace.next("workspace.copy");
 						input.onUpdate?.({
 							activity: {
 								type: "workspace.scan",
 								stage: "copy",
 								at: new Date().toISOString(),
 							},
-						}),
+						});
+					},
 				}
 			: {},
 	);
 	const workspace = workspaceInfo.path;
+	trace.next("workspace.prepared");
 	const reviewTests =
 		definition.replayMode === "full-task"
 			? await freezeReviewTests(definition.reviewTests ?? [], secrets)
@@ -226,7 +241,8 @@ async function executeIsolated(input: {
 			import.meta.url,
 		),
 	);
-	const child = spawn(process.execPath, [worker, suitePath], {
+	trace.next("worker.spawn");
+	const child = spawn(process.execPath, [worker, suitePath, "--managed"], {
 		cwd: workspace,
 		windowsHide: true,
 		detached: process.platform !== "win32",
@@ -240,21 +256,29 @@ async function executeIsolated(input: {
 			CLINE_LOG_ENABLED: "0",
 		},
 	});
+	trace.bind({ workerPid: child.pid });
+	trace.next("worker.starting");
 	const exited = new Promise<void>((resolve, reject) => {
 		child.on("close", () => resolve());
 		child.on("error", reject);
 	});
 	let killTimer: ReturnType<typeof setTimeout> | undefined;
 	let killing: Promise<void> | undefined;
+	let failure = "";
 	const kill = () => {
 		if (child.pid)
 			killing ??= killTree(child.pid).catch((error) => {
+				trace.note("cleanup_error", errorFields(error));
+				failure ||= String(error);
 				evidence.issues.push(String(error));
 				evidence.complete = false;
 				child.kill("SIGKILL");
+				child.stdout.destroy();
+				child.stderr.destroy();
 			});
 	};
 	const cancel = () => {
+		trace.note("cancel_requested");
 		try {
 			child.stdin.write("cancel\n");
 		} catch {}
@@ -264,7 +288,6 @@ async function executeIsolated(input: {
 	signal?.addEventListener("abort", cancel, { once: true });
 	if (signal?.aborted) cancel();
 	let result: EvalCaseResult | undefined;
-	let failure = "";
 	let stderr = "";
 	let text = "";
 	let timedOut = false;
@@ -273,11 +296,40 @@ async function executeIsolated(input: {
 	let diagnosticComplete = true;
 	let diagnosticSeq = 0;
 	let diagnosticBytes = 0;
+	const recordDiagnostic = (
+		event: Record<string, unknown>,
+		reservedStage = false,
+	) => {
+		const entry = `${JSON.stringify({
+			seq: ++diagnosticSeq,
+			timestamp: new Date().toISOString(),
+			...event,
+		})}\n`;
+		const limit = 4 * 1024 * 1024 - (reservedStage ? 0 : 1024);
+		if (diagnosticBytes + Buffer.byteLength(entry) <= limit) {
+			diagnosticBytes += Buffer.byteLength(entry);
+			diagnostics += entry;
+			persisted = persisted.then(() =>
+				appendFile(path.join(directory, "evidence/diagnostics.jsonl"), entry),
+			);
+		} else diagnosticComplete = false;
+	};
+	child.once("exit", (code, signal) => {
+		trace.next("worker.exit", { code, signal });
+		recordDiagnostic(
+			{ type: "worker_stage", stage: "worker_exited", code, signal },
+			true,
+		);
+	});
 	const timeout = setTimeout(
 		() => {
+			trace.note("outer_timeout");
 			timedOut = true;
 			failure = "执行超时（包含启动与清理）";
-			kill();
+			// A descendant may still own a pipe after the worker has exited.
+			if (child.exitCode === null && child.signalCode === null) kill();
+			child.stdout.destroy();
+			child.stderr.destroy();
 		},
 		(definition.timeoutMs ?? defaults.timeoutMs ?? 300000) + 30000,
 	);
@@ -288,6 +340,7 @@ async function executeIsolated(input: {
 			for await (const bytes of child.stdout) {
 				buffer += decoder.decode(bytes, { stream: true });
 				if (buffer.length > 8 * 1024 * 1024) {
+					trace.note("protocol_error", { reason: "worker_message_limit" });
 					failure = "worker 消息超过 8 MiB 限制";
 					kill();
 					break;
@@ -305,39 +358,62 @@ async function executeIsolated(input: {
 					}
 					if (event.type === "session") {
 						sessionId = event.sessionId;
+						trace.bind({ sessionId });
+						trace.next("session.created");
 						emit("session.started");
 						input.onUpdate?.({
 							sessionId,
 							activity: { type: "session", at: new Date().toISOString() },
 						});
 					}
-					if (event.type === "activity")
+					if (event.type === "activity") {
+						trace.progress(event.activity.type);
+						if (event.activity.type === "done") trace.next("agent.done");
 						input.onUpdate?.({ activity: event.activity });
+					}
 					if (event.type === "text") {
 						text = (text + String(event.text)).slice(-2000000);
 						input.onText?.(String(event.text));
 					}
-					if (event.type === "result") result = event.result;
-					if (event.type === "error") failure = event.error;
+					if (event.type === "result" || event.type === "error") {
+						trace.next("worker." + event.type + "_received", {
+							status: event.result?.status,
+							finishReason: event.result?.finishReason,
+							...(event.error || event.result?.error
+								? errorFields(event.error || event.result.error)
+								: {}),
+						});
+						if (event.type === "result") result = event.result;
+						else failure ||= event.error;
+						recordDiagnostic(
+							{ type: "worker_stage", stage: event.type + "_received" },
+							true,
+						);
+						trace.next("worker.cleanup");
+						// The SDK is disposed and the complete terminal frame is in
+						// memory. Reap the managed worker and its process tree before
+						// snapshotting, even if repository code kept a handle alive.
+						kill();
+					}
 					if (event.type === "diagnostic") {
 						event.event = redactValue(event.event, secrets);
+						if (
+							event.event?.type === "worker_stage" &&
+							[
+								"sdk_initializing",
+								"sdk_ready",
+								"sdk_start",
+								"sdk_returned",
+								"sdk_disposing",
+								"sdk_disposed",
+								"sdk_timeout",
+								"function_call",
+							].includes(event.event.stage)
+						)
+							trace.next(event.event.stage);
 						if (event.event?.type === "execution_config")
 							runtimeRecord = event.event.config;
-						const entry = `${JSON.stringify({
-							seq: ++diagnosticSeq,
-							timestamp: new Date().toISOString(),
-							...event.event,
-						})}\n`;
-						if (diagnosticBytes + Buffer.byteLength(entry) <= 4 * 1024 * 1024) {
-							diagnosticBytes += Buffer.byteLength(entry);
-							diagnostics += entry;
-							persisted = persisted.then(() =>
-								appendFile(
-									path.join(directory, "evidence/diagnostics.jsonl"),
-									entry,
-								),
-							);
-						} else diagnosticComplete = false;
+						recordDiagnostic(event.event, event.event?.type === "worker_stage");
 					}
 				}
 			}
@@ -350,10 +426,16 @@ async function executeIsolated(input: {
 		};
 		await Promise.all([readOutput(), readErrors(), exited]);
 		await killing;
+		trace.next("worker.closed");
+		recordDiagnostic({ type: "worker_stage", stage: "worker_closed" }, true);
 	} catch (error) {
-		failure = String(error);
-		kill();
+		trace.note("worker_io_error", errorFields(error));
+		failure ||= String(error);
+		if (child.exitCode === null && child.signalCode === null) kill();
+		child.stdout.destroy();
+		child.stderr.destroy();
 		await killing;
+		await exited.catch(() => {});
 	} finally {
 		clearTimeout(timeout);
 		clearTimeout(killTimer);
@@ -390,6 +472,10 @@ async function executeIsolated(input: {
 	if (result.execution.status === "error")
 		emit("execution.error", { error: result.error });
 	emit("session.ended", { status: result.execution.status });
+	trace.next("evidence.persist", {
+		status: result.execution.status,
+		...(result.error ? errorFields(result.error) : {}),
+	});
 	await persisted;
 	evidence.eventsComplete =
 		result.execution.status === "completed" && diagnosticComplete;
@@ -427,6 +513,7 @@ async function executeIsolated(input: {
 		"执行结果",
 		evidence.refs,
 	);
+	if (fullTask) trace.next("workspace.artifacts");
 	if (definition.replayMode === "full-task")
 		await snapshot(
 			workspace,
@@ -437,6 +524,7 @@ async function executeIsolated(input: {
 			workspaceConfig?.evidenceExcludeDirs,
 			scanProgress("artifacts"),
 		);
+	if (fullTask) trace.next("review.collect");
 	if (definition.replayMode === "full-task")
 		evidence.reviewTestRefs = await collectReviewTests(
 			reviewTests,
@@ -451,6 +539,7 @@ async function executeIsolated(input: {
 		"文件清单",
 		evidence.refs,
 	);
+	trace.next("validation.freeze");
 	await freezeValidationInput({
 		directory,
 		definition,
@@ -468,6 +557,15 @@ async function executeIsolated(input: {
 	});
 	if (definition.grading)
 		result.grading = await gradeCase({
+			onRule: (index, kind, result) =>
+				result
+					? trace.note("rule_finished", {
+							index,
+							kind,
+							status: result.status,
+							...(result.status === "error" ? errorFields(result.message) : {}),
+						})
+					: trace.next("grading.rule", { index, kind }),
 			definition,
 			result,
 			directory,
@@ -484,6 +582,7 @@ async function executeIsolated(input: {
 	for (const binding of judgeBindings(definition).filter(
 		(b) => b.config.enabled,
 	)) {
+		trace.next("judge", { index: scores.length + 1 });
 		const config = binding.config;
 		let score: import("../judging/types.js").JudgeResult;
 		input.onPhase?.("judging");
@@ -527,6 +626,10 @@ async function executeIsolated(input: {
 				signal,
 			});
 		}
+		trace.note("judge_finished", {
+			status: score.status,
+			errorType: score.errorType,
+		});
 		scores.push({
 			...score,
 			baseStatus,
@@ -539,6 +642,7 @@ async function executeIsolated(input: {
 	if (definition.llmJudges) result.llmJudges = scores;
 	else if (scores.length) result.llmJudge = scores[0];
 	applyJudgesOutcome(result, scores);
+	trace.next("result.save", { status: result.status });
 	await writeFile(
 		path.join(directory, "execution.json"),
 		JSON.stringify(result, null, 2),
@@ -551,23 +655,38 @@ async function executeIsolated(input: {
 }
 
 export async function runIsolated(
-	input: Parameters<typeof executeIsolated>[0],
+	input: IsolatedInput,
 ): Promise<EvalCaseResult> {
-	const config = input.definition.workspace ?? input.defaults.workspace;
-	if (
-		input.definition.replayMode === "full-task" &&
-		config?.mode === "direct"
-	) {
-		const root = await directWorkspace(
-			input.definition.cwd ?? input.defaults.cwd,
-			input.directory,
-		);
-		const release = await workspaceLease(root, input.signal);
-		try {
-			return await executeIsolated(input);
-		} finally {
-			release();
+	const trace = new TerminalTrace({
+		runId: input.runId ?? path.basename(path.dirname(input.directory)),
+		itemId: input.itemId ?? path.basename(input.directory),
+		caseId: input.definition.id,
+		round: input.round,
+	});
+	let release: (() => void) | undefined;
+	try {
+		const config = input.definition.workspace ?? input.defaults.workspace;
+		if (
+			input.definition.replayMode === "full-task" &&
+			config?.mode === "direct"
+		) {
+			trace.next("workspace.lock");
+			const root = await directWorkspace(
+				input.definition.cwd ?? input.defaults.cwd,
+				input.directory,
+			);
+			release = await workspaceLease(root, input.signal);
 		}
+		const result = await executeIsolated(input, trace);
+		trace.finish(
+			result.execution?.status === "cancelled" ? "cancelled" : result.status,
+			result.error,
+		);
+		return result;
+	} catch (error) {
+		trace.finish(input.signal?.aborted ? "cancelled" : "error", error);
+		throw error;
+	} finally {
+		release?.();
 	}
-	return executeIsolated(input);
 }

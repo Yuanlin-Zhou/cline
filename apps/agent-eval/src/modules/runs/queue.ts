@@ -1,3 +1,4 @@
+import { terminalLine, errorFields } from "../execution/terminal-trace.js";
 import path from "node:path";
 import type { ExecutionUpdate } from "../../contracts/activity.js";
 import type { Run, RunItem } from "../../contracts/catalog.js";
@@ -58,6 +59,7 @@ export class EvalQueue {
 	cancel(runId: string) {
 		const run = this.store.require<Run>("run", runId);
 		if (!["queued", "running"].includes(run.status)) return;
+		terminalLine("batch.cancel", { runId });
 		run.status = "cancelled";
 		this.store.put("run", runId, run);
 		this.controllers.get(runId)?.abort();
@@ -66,10 +68,18 @@ export class EvalQueue {
 			item.status = "cancelled";
 			item.endedAt = new Date().toISOString();
 			this.store.put("item", item.id, item);
+			terminalLine("queue.saved", {
+				runId,
+				itemId: id,
+				round: item.round,
+				status: "cancelled",
+				previous: "queued",
+			});
 		}
 		if (!this.controllers.has(runId)) {
 			run.endedAt = new Date().toISOString();
 			this.store.put("run", runId, run);
+			terminalLine("batch.finished", { runId, status: run.status });
 		}
 	}
 	async idle() {
@@ -84,6 +94,10 @@ export class EvalQueue {
 					.list<Run>("run")
 					.find((r) => r.status === "queued");
 				if (!run) break;
+				terminalLine("batch.start", {
+					runId: run.id,
+					concurrency: run.concurrency,
+				});
 				run.status = "running";
 				this.store.put("run", run.id, run);
 				const controller = new AbortController();
@@ -105,6 +119,13 @@ export class EvalQueue {
 									const id = pending[next++];
 									if (!id) break;
 									const item = this.store.require<RunItem>("item", id);
+									const ids = {
+										runId: run.id,
+										itemId: item.id,
+										caseId: item.snapshot.definition.id,
+										round,
+									};
+									terminalLine("queue.dispatch", ids);
 									item.status = "running";
 									item.startedAt = new Date().toISOString();
 									this.store.progress(item);
@@ -165,7 +186,13 @@ export class EvalQueue {
 											error instanceof Error ? error.message : String(error);
 									}
 									item.endedAt = new Date().toISOString();
+									terminalLine("queue.save", {
+										...ids,
+										status: item.status,
+										...(item.error ? errorFields(item.error) : {}),
+									});
 									flush();
+									terminalLine("queue.saved", { ...ids, status: item.status });
 								}
 							},
 						),
@@ -174,6 +201,7 @@ export class EvalQueue {
 				run.status = controller.signal.aborted ? "cancelled" : "completed";
 				run.endedAt = new Date().toISOString();
 				this.store.put("run", run.id, run);
+				terminalLine("batch.finished", { runId: run.id, status: run.status });
 				this.controllers.delete(run.id);
 			}
 		} finally {

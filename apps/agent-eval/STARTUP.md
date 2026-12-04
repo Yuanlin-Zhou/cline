@@ -377,3 +377,23 @@ SQLite 无需重建数据。已有 MongoDB 在新版本启动前执行 `bun run 
 ## 大案例集版本升级
 
 更新后首次启动会为本地 SQLite 运行库自动备份并构建性能摘要/索引（MongoDB 案例模式也使用本地运行库）。先停止旧实例，预留备份空间，等待迁移完成；不要用旧版本继续写迁移后的目录。MongoDB 本次无需新增 prepare 合同。迁移失败、重建和回退步骤见 [性能说明](docs/performance.md)。
+
+## 用终端日志定位一次评测
+
+Web 模式从启动服务的终端收集日志。独立 CLI 使用同样的 `[agent-eval]` 前缀写入 stderr，stdout 仍可用于保存 JSON 报告。在 PowerShell 的仓库根目录运行：
+
+```powershell
+bun run agent-eval:web 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath .\agent-eval.log
+```
+
+复现后，从另一个 PowerShell 窗口筛选需要分享的用例。把示例值替换成此次运行目录末级的 itemId：
+
+```powershell
+$itemId = '本次用例的 itemId'
+Get-Content -LiteralPath .\agent-eval.log |
+    Select-String -SimpleMatch '[agent-eval]' |
+    Select-String -SimpleMatch $itemId |
+    ForEach-Object { $_.Line }
+```
+
+要查看同批次的排队、取消和保存状态，把筛选值换成 runId。默认记录 UTC 时间、当前阶段和上阶段耗时。某阶段持续等待时，每 30 秒输出一次 waiting；elapsedMs 是在该阶段已等待的毫秒数。出现 agent.done 后，依次检查 sdk_returned、sdk_disposed、worker.result_received、worker.exit 和 worker.closed，再看证据归档、评分和 queue.saved。比较同一个 itemId 的记录，可以把问题定位到最后进入的阶段。仅分享带前缀的诊断行即可；这些行不包含模型正文或工具参数。
