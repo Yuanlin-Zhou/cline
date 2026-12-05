@@ -1,6 +1,8 @@
 import {
 	decide,
 	judgePatch,
+	parseJudgeAssessment,
+	patchJudgePrompt,
 	type DecisionPolicy,
 	type JudgeConfig,
 } from "./patch-judge.js";
@@ -9,24 +11,26 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { checkLocalImage } from "./local-image.js";
 
+export type DockerAgent = {
+	install: string;
+	model: string;
+	env?: string[];
+	adapter?: "opencode" | "command";
+	runScript?: string;
+	versionScript?: string;
+};
+
 export interface DockerTask {
 	image: string;
 	repoPath: string;
 	execPath?: string;
 	issue: string;
 	reference?: string;
-	judge?: JudgeConfig;
+	judge?: JudgeConfig | { agent: DockerAgent; threshold: number };
 	policy?: DecisionPolicy;
 	failToPass: string;
 	passToPass: string;
-	agent: {
-		install: string;
-		model: string;
-		env?: string[];
-		adapter?: "opencode" | "command";
-		runScript?: string;
-		versionScript?: string;
-	};
+	agent: DockerAgent;
 	includePaths?: string[];
 	excludePaths?: string[];
 	timeoutMs?: number;
@@ -136,6 +140,24 @@ function openCodeResult(output: Buffer) {
 	return { reply, steps, tokens: usage.total, usage };
 }
 
+function agentRuntime(agent: DockerAgent, role: string) {
+	const adapter = agent.adapter ?? "opencode";
+	if (
+		!["opencode", "command"].includes(adapter) ||
+		(adapter === "command" &&
+			(!agent.runScript?.trim() || !agent.versionScript?.trim()))
+	)
+		throw Error("Invalid " + role + " adapter configuration");
+	if (!agent.install?.trim() || !agent.model?.trim())
+		throw Error("Missing " + role + " configuration");
+	const env = (agent.env ?? []).flatMap((key) => {
+		if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || !process.env[key])
+			throw Error(role + " environment variable is missing or invalid");
+		return ["-e", key];
+	});
+	return { agent, adapter, env };
+}
+
 export function validateDockerTask(task: DockerTask) {
 	const repo = path.posix.normalize(task.repoPath);
 	const cwd = task.execPath ?? "/";
@@ -165,30 +187,18 @@ export function validateDockerTask(task: DockerTask) {
 			: ["."]),
 		...(task.excludePaths ?? []).map((p) => ":(top,exclude,literal)" + p),
 	];
-	const adapter = task.agent.adapter ?? "opencode";
-	if (
-		!["opencode", "command"].includes(adapter) ||
-		(adapter === "command" &&
-			(!task.agent.runScript?.trim() || !task.agent.versionScript?.trim()))
-	)
-		throw Error("Invalid Agent adapter configuration");
 	const timeout = task.timeoutMs ?? 300000;
 	if (!Number.isSafeInteger(timeout) || timeout <= 0 || timeout > 2147483647)
 		throw Error("Invalid timeoutMs");
-	for (const value of [
-		task.issue,
-		task.failToPass,
-		task.passToPass,
-		task.agent.install,
-		task.agent.model,
-	])
+	for (const value of [task.issue, task.failToPass, task.passToPass])
 		if (typeof value !== "string" || !value.trim())
-			throw Error("Missing task or agent configuration");
-	const env = (task.agent.env ?? []).flatMap((key) => {
-		if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || !process.env[key])
-			throw Error("Agent environment variable is missing or invalid");
-		return ["-e", key];
-	});
+			throw Error("Missing task configuration");
+	const execution = agentRuntime(task.agent, "Execution Agent");
+	const judgeRuntime =
+		task.judge && "agent" in task.judge
+			? agentRuntime(task.judge.agent, "Judge Agent")
+			: undefined;
+
 	const policy = task.policy ?? "scripts";
 	if (!["scripts", "llm", "all", "any"].includes(policy))
 		throw Error("Unknown decision policy");
@@ -197,13 +207,13 @@ export function validateDockerTask(task: DockerTask) {
 	if (
 		task.judge &&
 		(!task.reference?.trim() ||
-			!task.judge.model?.trim() ||
+			(!("agent" in task.judge) && !task.judge.model?.trim()) ||
 			!Number.isFinite(task.judge.threshold) ||
 			task.judge.threshold < 0 ||
 			task.judge.threshold > 100)
 	)
 		throw Error("Invalid judge configuration or missing reference");
-	return { repo, cwd, scope, adapter, timeout, env, policy };
+	return { repo, cwd, scope, execution, judgeRuntime, timeout, policy };
 }
 
 export async function runDockerTask(
@@ -296,7 +306,7 @@ async function executeDockerTask(
 			currentStage = parent;
 		}
 	}
-	const { repo, cwd, scope, adapter, timeout, env, policy } =
+	const { repo, cwd, scope, execution, judgeRuntime, timeout, policy } =
 		validateDockerTask(task);
 	const imageId = await stage(
 		"image.check",
@@ -410,20 +420,21 @@ async function executeDockerTask(
 			stderr: r.stderr.slice(0, separator),
 		};
 	}
-	async function setupAgent(id: string, base?: string) {
+	async function installAgent(
+		id: string,
+		{ agent, adapter, env }: ReturnType<typeof agentRuntime>,
+		phase: string,
+	) {
 		const version = await stage(
-			"agent.install",
+			phase,
 			async () => {
-				success(
-					await exec(id, cwd, ["sh", "-s"], task.agent.install),
-					"install",
-				);
+				success(await exec(id, cwd, ["sh", "-s"], agent.install), "install");
 				return success(
 					await exec(
 						id,
 						cwd,
 						adapter === "command"
-							? ["sh", "-c", task.agent.versionScript!]
+							? ["sh", "-c", agent.versionScript!]
 							: ["opencode", "--version"],
 					),
 					"Agent version",
@@ -433,7 +444,7 @@ async function executeDockerTask(
 			},
 			(v) => v,
 		);
-		const runAgent = async (prompt: string, phase: string) => {
+		const runAgent = async (prompt: string, phase: string, stdin = false) => {
 			let pending = "",
 				steps = 0;
 			function observe(chunk: Buffer) {
@@ -461,7 +472,7 @@ async function executeDockerTask(
 					await exec(
 						id,
 						cwd,
-						["sh", "-c", task.agent.runScript!, "agent", task.agent.model],
+						["sh", "-c", agent.runScript!, "agent", agent.model],
 						prompt,
 						env,
 					),
@@ -495,11 +506,11 @@ async function executeDockerTask(
 							"--format",
 							"json",
 							"--model",
-							task.agent.model,
+							agent.model,
 							"--",
-							prompt,
+							...(stdin ? [] : [prompt]),
 						],
-						"",
+						stdin ? prompt : "",
 						env,
 						observe,
 					),
@@ -507,6 +518,14 @@ async function executeDockerTask(
 				),
 			);
 		};
+		return { version, runAgent };
+	}
+	async function setupExecutionAgent(id: string, base?: string) {
+		const { version, runAgent } = await installAgent(
+			id,
+			execution,
+			"agent.install",
+		);
 		const probe = await stage("agent.probe", async () => {
 			const response = await runAgent("你好", "agent.probe");
 			if (!response.reply.trim()) throw Error("Empty Agent probe reply");
@@ -517,7 +536,10 @@ async function executeDockerTask(
 		return { version, probe, runAgent };
 	}
 	if (probeOnly) {
-		const { version, probe } = await inContainer((id) => setupAgent(id), true);
+		const { version, probe } = await inContainer(
+			(id) => setupExecutionAgent(id),
+			true,
+		);
 		return { version, probe, patch: undefined };
 	}
 	const baselineTests = [];
@@ -545,7 +567,7 @@ async function executeDockerTask(
 				() => baseline(id),
 				(sha) => sha,
 			);
-			const { version, probe, runAgent } = await setupAgent(id, base);
+			const { version, probe, runAgent } = await setupExecutionAgent(id, base);
 			const start = Date.now();
 			const result = await stage("agent.task", () =>
 				runAgent("Repository: " + repo + "\n\n" + task.issue, "agent.task"),
@@ -622,9 +644,33 @@ async function executeDockerTask(
 	if (task.judge) {
 		const config = task.judge;
 		try {
-			judge = await stage("grade.llm", () =>
-				judgePatch(config, task.reference!, solution.patch, signal),
-			);
+			judge = await stage("grade.llm", () => {
+				if (!("agent" in config))
+					return judgePatch(config, task.reference!, solution.patch, signal);
+				return inContainer(async (id) => {
+					const { version, runAgent } = await installAgent(
+						id,
+						judgeRuntime!,
+						"grade.llm.install",
+					);
+					const result = await stage("grade.llm.evaluate", () =>
+						runAgent(
+							patchJudgePrompt(task.reference!, solution.patch),
+							"grade.llm.evaluate",
+							true,
+						),
+					);
+					return {
+						...parseJudgeAssessment(
+							result.reply,
+							config.agent.model,
+							config.threshold,
+						),
+						version,
+						usage: result.usage,
+					};
+				});
+			});
 		} catch (error) {
 			signal?.throwIfAborted();
 			judge = {

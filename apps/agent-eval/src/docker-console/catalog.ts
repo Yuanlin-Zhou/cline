@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import type { Collection, MongoClient } from "mongodb";
+import type { JudgeConfig } from "../infrastructure/docker/patch-judge.js";
 import type { DockerTask } from "../infrastructure/docker/task.js";
 
 export type CaseConfig = Omit<DockerTask, "agent"> & {
@@ -7,12 +8,11 @@ export type CaseConfig = Omit<DockerTask, "agent"> & {
 	module?: string;
 	agentId?: string;
 	judgeAgentId?: string;
+	judgeThreshold?: number;
 	tags?: string[];
 };
 export type AgentConfig = DockerTask["agent"] & { name: string };
-export type JudgeAgentConfig = NonNullable<DockerTask["judge"]> & {
-	name: string;
-};
+export type JudgeAgentConfig = AgentConfig | (JudgeConfig & { name: string });
 export type Kind = "cases" | "agents" | "judges";
 export type Entry = {
 	id: string;

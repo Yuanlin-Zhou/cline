@@ -86,15 +86,15 @@ function taskForCase(
 ): DockerTask {
 	const policy = override ?? config.policy ?? "scripts";
 	if (!policyValues.includes(policy)) throw Error("未知评分策略");
-	const selectedJudge =
-		policy === "scripts" || !judge
-			? config.judge
-			: {
-					endpoint: judge.endpoint,
-					model: judge.model,
-					threshold: judge.threshold,
-					apiKeyEnv: judge.apiKeyEnv,
-				};
+	let selectedJudge = config.judge;
+	if (policy !== "scripts" && judge) {
+		if ("endpoint" in judge) {
+			const { endpoint, model, threshold, apiKeyEnv } = judge;
+			selectedJudge = { endpoint, model, threshold, apiKeyEnv };
+		} else {
+			selectedJudge = { agent: judge, threshold: config.judgeThreshold ?? 80 };
+		}
+	}
 	if (policy !== "scripts" && !selectedJudge)
 		throw Error("该评分策略需要 LLM 裁判，请绑定裁判 Agent 或改用脚本评分");
 	return { ...config, policy, judge: selectedJudge, agent };
@@ -103,12 +103,6 @@ function taskForCase(
 function validate(kind: Kind, v: Record<string, unknown>) {
 	if (!v || typeof v !== "object" || Array.isArray(v))
 		throw Error("配置须为对象");
-	if (kind === "judges") {
-		if (typeof v.name !== "string" || !v.name.trim())
-			throw Error("请填写裁判 Agent 名称");
-		validateJudge(v);
-		return;
-	}
 	const required =
 		kind === "cases"
 			? [
@@ -124,7 +118,7 @@ function validate(kind: Kind, v: Record<string, unknown>) {
 	for (const key of required)
 		if (typeof v?.[key] !== "string" || !(v[key] as string).trim())
 			throw Error("缺少字段 " + key);
-	if (kind === "agents") {
+	if (kind !== "cases") {
 		if (!["opencode", "command"].includes(String(v.adapter ?? "opencode")))
 			throw Error("未知 Agent 类型");
 		if (
@@ -153,6 +147,14 @@ function validate(kind: Kind, v: Record<string, unknown>) {
 			(typeof v.judgeAgentId !== "string" || !uuid.test(v.judgeAgentId))
 		)
 			throw Error("请选择已有的裁判 Agent");
+		if (
+			v.judgeThreshold !== undefined &&
+			(typeof v.judgeThreshold !== "number" ||
+				!Number.isFinite(v.judgeThreshold) ||
+				v.judgeThreshold < 0 ||
+				v.judgeThreshold > 100)
+		)
+			throw Error("裁判通过阈值须为 0–100");
 		if (
 			v.module !== undefined &&
 			(typeof v.module !== "string" || !v.module.trim())
@@ -463,7 +465,7 @@ export async function createDockerConsole(
 					policy,
 				);
 				validateDockerTask(task);
-				if (task.judge) {
+				if (task.judge && "endpoint" in task.judge) {
 					validateJudge(task.judge);
 					if (task.judge.apiKeyEnv && !process.env[task.judge.apiKeyEnv])
 						throw Error("裁判凭据未配置");
@@ -778,6 +780,12 @@ export async function createDockerConsole(
 					throw Error("裁判 Agent 配置已不存在，请重新选择");
 				if (id && (!Number.isSafeInteger(revision) || revision < 1))
 					throw Error("无效修订号");
+				if (kind === "judges") {
+					delete value.endpoint;
+					delete value.apiKeyEnv;
+					delete value.threshold;
+					value.adapter ??= "opencode";
+				}
 				return Response.json(
 					await repo.save(kind, id ?? randomUUID(), id ? revision : 0, value),
 				);

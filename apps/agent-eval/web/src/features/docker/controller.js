@@ -258,7 +258,7 @@ export function mountDockerPage(
 			<dt>本地镜像</dt><dd><code>${esc(imageReference || task.image)}</code></dd>
 			${imageReference ? `<dt>镜像 ID</dt><dd><code>${esc(task.image)}</code></dd>` : ""}
 			<dt>评分策略</dt><dd>${esc(policy[task.policy ?? "scripts"])}</dd>
-			<dt>裁判 Agent</dt><dd>${task.judge ? esc([run.snapshot.judgeAgent?.name, task.judge.model, "阈值 " + task.judge.threshold].filter(Boolean).join(" · ")) : "未使用"}</dd></dl>
+			<dt>裁判 Agent</dt><dd>${task.judge ? esc([run.snapshot.judgeAgent?.name, task.judge.agent?.model ?? task.judge.model, "阈值 " + task.judge.threshold].filter(Boolean).join(" · ")) : "未使用"}</dd></dl>
 			${[
 				["任务描述", task.issue],
 				["修复测试", task.failToPass],
@@ -482,6 +482,12 @@ export function mountDockerPage(
 				f("execPath", "Agent 执行目录", v.execPath || "/") +
 				f("policy", "最终判定", v.policy || "scripts", Object.entries(policy)) +
 				f("timeoutMs", "执行超时（毫秒）", v.timeoutMs ?? 300000, "number") +
+				f(
+					"judgeThreshold",
+					"裁判通过阈值（0–100）",
+					v.judgeThreshold ?? 80,
+					"number",
+				) +
 				'<h3 class="wide">任务材料</h3>' +
 				f("issue", "issue.md · 任务描述", v.issue, "area", true) +
 				f("failToPass", "修复测试 · 失败 → 通过", v.failToPass, "area") +
@@ -499,14 +505,11 @@ export function mountDockerPage(
 					v.excludePaths?.join("\n"),
 					"area",
 				);
-		} else if (k === "judges") {
-			content +=
-				f("endpoint", "裁判 API 地址", v.endpoint, "url", true) +
-				f("model", "裁判模型", v.model) +
-				f("threshold", "通过阈值", v.threshold ?? 80, "number") +
-				f("apiKeyEnv", "裁判凭据环境变量", v.apiKeyEnv, "text", true);
 		} else {
 			content +=
+				(k === "judges" && v.endpoint
+					? '<p class="field-hint wide">这条配置当前使用旧版 HTTP 裁判。填写并保存适配器配置后将改用容器内 Agent。</p>'
+					: "") +
 				f("adapter", "适配器", v.adapter || "opencode", [
 					["opencode", "OpenCode"],
 					["command", "自定义 CLI"],
@@ -555,7 +558,7 @@ export function mountDockerPage(
 					"</div>",
 			);
 		}
-		if (k === "agents") {
+		if (k !== "cases") {
 			const toggle = () =>
 				["runScript", "versionScript"].forEach(
 					(key) =>
@@ -594,16 +597,14 @@ export function mountDockerPage(
 				];
 				v.agentId ||= undefined;
 				v.judgeAgentId ||= undefined;
+				v.judgeThreshold = v.judgeThreshold.trim()
+					? Number(v.judgeThreshold)
+					: undefined;
 				for (const key of ["includePaths", "excludePaths"])
 					v[key] = v[key]
 						.split("\n")
 						.map((s) => s.trim())
 						.filter(Boolean);
-			} else if (kind === "judges") {
-				v.endpoint = v.endpoint.trim();
-				v.model = v.model.trim();
-				v.threshold = v.threshold.trim() ? Number(v.threshold) : null;
-				v.apiKeyEnv = v.apiKeyEnv.trim() || undefined;
 			} else {
 				v.env = v.env
 					.split("\n")

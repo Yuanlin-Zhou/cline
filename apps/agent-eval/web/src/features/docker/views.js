@@ -26,6 +26,8 @@ export const stages = {
 	"grade.fail_to_pass": "修复后 · 修复测试",
 	"grade.pass_to_pass": "修复后 · 回归测试",
 	"grade.llm": "LLM 评审 patch",
+	"grade.llm.install": "安装裁判 Agent",
+	"grade.llm.evaluate": "裁判 Agent 评审",
 };
 export const policy = {
 	scripts: "脚本决定",
@@ -187,10 +189,16 @@ export function agentList(state) {
 			"暂无执行 Agent。",
 		)}</section>
 		<section class="card table-card" id="judgeAgents"><div class="toolbar line"><strong>裁判 Agent</strong>${button("新建裁判 Agent", "newJudge", "primary")}</div>${table(
-			["配置名称", "裁判模型", "操作"],
+			["配置名称", "适配器", "模型", "凭据环境变量", "操作"],
 			state.judges.map(({ id, value }) => [
 				esc(value.name),
+				value.adapter
+					? value.adapter === "command"
+						? "自定义 CLI"
+						: "OpenCode"
+					: "旧版 HTTP",
 				`<code>${esc(value.model)}</code>`,
+				esc(value.env?.join("、") || "—"),
 				button("编辑", "editJudge:" + id, "text-button"),
 			]),
 			"暂无裁判 Agent。",

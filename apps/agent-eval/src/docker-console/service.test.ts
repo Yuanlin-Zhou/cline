@@ -89,9 +89,12 @@ test("overriding the execution Agent preserves the case-bound judge Agent", asyn
 			),
 		);
 	const judge = {
-		endpoint: "http://localhost:12345/judge",
+		name: "独立裁判",
+		adapter: "command",
+		install: "true",
 		model: "bound-judge",
-		threshold: 80,
+		versionScript: "true",
+		runScript: "true",
 	};
 	// Stop before Docker is contacted while making the collected snapshot available.
 	const agent = {
@@ -115,9 +118,7 @@ test("overriding the execution Agent preserves the case-bound judge Agent", asyn
 		const override = await (
 			await request("agents", { value: { ...agent, name: "覆盖 Agent" } })
 		).json();
-		const judgeEntry = await (
-			await request("judges", { value: { ...judge, name: "独立裁判" } })
-		).json();
+		const judgeEntry = await (await request("judges", { value: judge })).json();
 		expect(
 			(
 				await request("cases", {
@@ -146,7 +147,7 @@ test("overriding the execution Agent preserves the case-bound judge Agent", asyn
 			expect(detail.snapshot).toMatchObject({
 				agentId: agentId ?? bound.id,
 				judgeAgent: { id: judgeEntry.id, revision: 1, name: "独立裁判" },
-				task: { judge },
+				task: { judge: { agent: judge, threshold: 80 } },
 			});
 		}
 		const noJudge = await (
@@ -162,7 +163,11 @@ test("overriding the execution Agent preserves the case-bound judge Agent", asyn
 			(await (await request("runs/" + scripts.id)).json()).snapshot.task.judge,
 		).toBeUndefined();
 
-		const oldJudge = { ...judge, model: "legacy-judge" };
+		const oldJudge = {
+			endpoint: "http://localhost:12345/judge",
+			model: "legacy-judge",
+			threshold: 80,
+		};
 		const legacy = await (
 			await request("cases", { value: { ...value, judge: oldJudge } })
 		).json();
