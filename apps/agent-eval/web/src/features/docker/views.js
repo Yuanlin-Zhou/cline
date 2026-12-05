@@ -111,7 +111,15 @@ export function caseList(state, filters) {
 		heading(
 			"Docker 评测案例",
 			"按模块管理本地镜像、任务材料和评分策略。",
-			button("导入案例", "import") + button("新建案例", "new", "primary"),
+			button("导入案例", "import") +
+				link(
+					"新建案例",
+					"cases/new" +
+						(filters.module
+							? "?" + new URLSearchParams({ module: filters.module })
+							: ""),
+					"button primary",
+				),
 		) +
 		`<div class="catalog-layout"><aside class="card modules"><h2>案例模块</h2>
 		${[["", state.cases.length], ...modules]
@@ -127,6 +135,11 @@ export function caseList(state, filters) {
 		<div id="caseRows"></div><footer id="caseCount" class="toolbar"></footer></section></div>`
 	);
 }
+function agentLabel(agents, id) {
+	return id
+		? (agents.find((agent) => agent.id === id)?.value.name ?? "配置已不可用")
+		: "未绑定";
+}
 export function caseRows(state, filters, selection) {
 	const visible = visibleCases(state, filters);
 	return table(
@@ -141,7 +154,7 @@ export function caseRows(state, filters, selection) {
 		visible.map(({ id, value }) => [
 			checked(id, value.name, selection),
 			button(value.name, "case:" + id, "text-button") +
-				`<small class="subtext">${esc(value.module || "默认模块")}${(value.tags ?? []).map((value) => ` <span class="tag">${esc(value)}</span>`).join("")}</small>`,
+				`<small class="subtext">${esc(value.module || "默认模块")}${(value.tags ?? []).map((value) => ` <span class="tag">${esc(value)}</span>`).join("")}</small><small class="subtext">执行 Agent：${esc(agentLabel(state.agents, value.agentId))} · 裁判 Agent：${esc(agentLabel(state.judges, value.judgeAgentId))}</small>`,
 			`<code>${esc(value.image)}</code>`,
 			esc(policy[value.policy ?? "scripts"]),
 			state.recent.has(id) ? tag(state.recent.get(id)) : "未运行",
@@ -154,12 +167,8 @@ export function caseRows(state, filters, selection) {
 }
 export function agentList(state) {
 	return (
-		heading(
-			"Docker Agent 配置",
-			"管理 CLI 适配器、模型和凭据环境变量。",
-			button("新建配置", "new", "primary"),
-		) +
-		`<section class="card table-card">${table(
+		heading("Docker Agent 配置", "分别管理执行 Agent 和裁判 Agent。") +
+		`<section class="card table-card"><div class="toolbar line"><strong>执行 Agent</strong>${button("新建执行 Agent", "new", "primary")}</div>${table(
 			["配置名称", "适配器", "模型", "凭据环境变量", "最近探活", "操作"],
 			state.agents.map(({ id, revision, value }) => {
 				const probe = state.probes.get(id);
@@ -175,7 +184,16 @@ export function agentList(state) {
 					`<div class="buttons">${button("编辑", "edit:" + id, "text-button")}${button("探活", "probe:" + id, "text-button")}</div>`,
 				];
 			}),
-			"暂无 Agent 配置。请先新建配置。",
+			"暂无执行 Agent。",
+		)}</section>
+		<section class="card table-card" id="judgeAgents"><div class="toolbar line"><strong>裁判 Agent</strong>${button("新建裁判 Agent", "newJudge", "primary")}</div>${table(
+			["配置名称", "裁判模型", "操作"],
+			state.judges.map(({ id, value }) => [
+				esc(value.name),
+				`<code>${esc(value.model)}</code>`,
+				button("编辑", "editJudge:" + id, "text-button"),
+			]),
+			"暂无裁判 Agent。",
 		)}</section>`
 	);
 }
@@ -228,18 +246,20 @@ export function batchWizard(state, draft, step, selection, checks) {
 	const statuses = ["选择案例", "执行配置", "预检与提交"];
 	let body;
 	if (step === 0) {
-		body =
-			state.cases.length && state.agents.length
-				? `<div class="toolbar inline">
+		body = state.cases.length
+			? `<div class="toolbar inline">
 			<input id="wizardQuery" aria-label="搜索待选案例" placeholder="搜索案例名称或标签">
 			${button("全选筛选结果", "wizardSelect")}</div>
 			<div id="wizardCases" class="checklist"></div>`
-				: `<p class="empty">请先添加评测案例和 Agent 配置。</p><div class="buttons">
+			: `<p class="empty">请先添加评测案例。</p><div class="buttons">
 			${link("评测案例", "cases", "button")}${link("Agent 配置", "agents", "button")}</div>`;
 	} else if (step === 1) {
 		body = `<div class="form"><label class="wide">批次名称<input data-draft="name" value="${esc(draft.name)}" placeholder="例如 CLI 回归"></label>
-			<label>Agent 配置<select data-draft="agentId">${opts(
-				state.agents.map(({ id, value }) => [id, value.name]),
+			<label>批次执行 Agent<select data-draft="agentId">${opts(
+				[
+					["", "沿用案例绑定"],
+					...state.agents.map(({ id, value }) => [id, value.name]),
+				],
 				draft.agentId,
 			)}</select></label>
 			<label>评分策略<select data-draft="policy">${opts([["", "沿用案例配置"], ...Object.entries(policy)], draft.policy)}</select></label>
@@ -248,7 +268,7 @@ export function batchWizard(state, draft, step, selection, checks) {
 			<label class="wide">备注<textarea rows="2" data-draft="note">${esc(draft.note)}</textarea></label></div>`;
 	} else {
 		body = `<div id="preflight">${preflight(checks)}</div>
-			<p><strong>${esc(draft.name)}</strong> · ${esc(state.agents.find(({ id }) => id === draft.agentId)?.value.name)} · ${esc(policy[draft.policy] ?? "沿用案例配置")}</p>
+			<p><strong>${esc(draft.name)}</strong> · ${esc(state.agents.find(({ id }) => id === draft.agentId)?.value.name ?? "沿用案例绑定")} · ${esc(policy[draft.policy] ?? "沿用案例配置")}</p>
 			<p class="muted">提交时保存案例材料、镜像 ID、Agent 配置和运行参数的快照。</p>`;
 	}
 	return (
@@ -272,7 +292,7 @@ export function batchWizard(state, draft, step, selection, checks) {
 							"下一步",
 							"next",
 							"primary",
-							step === 0 && (!state.cases.length || !state.agents.length),
+							step === 0 && !state.cases.length,
 						)
 					: button("重新预检", "preflight") +
 						button(
@@ -286,12 +306,12 @@ export function batchWizard(state, draft, step, selection, checks) {
 }
 export const count = (selection, draft) =>
 	`${selection.size} 个案例 × ${draft.rounds || 0} 轮 = ${selection.size * draft.rounds} 次执行`;
-export function wizardCases(entries, selection) {
+export function wizardCases(entries, selection, agents) {
 	return (
 		entries
 			.map(
-				({ id, value }) => `<div class="pick-row">
-		${checked(id, value.name, selection)}<span>${esc(value.name)}</span><small>${esc(value.module || "默认模块")}</small></div>`,
+				({ id, value }) => `<label class="pick-row">
+		${checked(id, value.name, selection)}<span>${esc(value.name)}</span><small>${esc(value.module || "默认模块")} · ${esc(agentLabel(agents, value.agentId))}</small></label>`,
 			)
 			.join("") || '<p class="empty">没有匹配的案例。</p>'
 	);
@@ -301,7 +321,7 @@ export function preflight(checks) {
 	return checks
 		.map(
 			(c) => `<div class="check-outcome ${c.error ? "errorbox" : ""}">
-		${tag(c.error ? "error" : "passed")} <strong>${esc(c.caseName)}</strong> ${c.error ? esc(c.error) : `<code>${esc(c.image)}</code>`}</div>`,
+		${tag(c.error ? "error" : "passed")} <strong>${esc(c.caseName)}</strong> ${c.agentName ? `<small>· 执行：${esc(c.agentName)}</small>` : ""} ${c.judgeAgentName ? `<small>· 裁判：${esc(c.judgeAgentName)}</small>` : ""} ${c.error ? esc(c.error) : `<code>${esc(c.image)}</code>`}</div>`,
 		)
 		.join("");
 }

@@ -21,7 +21,11 @@ import {
 	wizardCases,
 } from "./views.js";
 
-export function mountDockerPage(root, tab, { id, selected, navigate }) {
+export function mountDockerPage(
+	root,
+	tab,
+	{ id, initialModule, selected, navigate },
+) {
 	const $ = (name) => root.getElementById(name);
 	const requests = new AbortController();
 	async function api(route, data) {
@@ -49,7 +53,8 @@ export function mountDockerPage(root, tab, { id, selected, navigate }) {
 		return value;
 	}
 	const selection = new Set(selected);
-	const filters = { query: "", status: "", module: "" };
+	const filters = { query: "", status: "", module: initialModule || "" };
+	const newCasePage = tab === "case-new";
 	const draft = {
 		id: crypto.randomUUID(),
 		name: "",
@@ -59,7 +64,13 @@ export function mountDockerPage(root, tab, { id, selected, navigate }) {
 		rounds: 1,
 		concurrency: 1,
 	};
-	let state = { cases: [], agents: [], recent: new Map(), probes: new Map() };
+	let state = {
+		cases: [],
+		agents: [],
+		judges: [],
+		recent: new Map(),
+		probes: new Map(),
+	};
 	let batches = [],
 		batch,
 		step = 0,
@@ -84,12 +95,14 @@ export function mountDockerPage(root, tab, { id, selected, navigate }) {
 			recent: new Map(value.recent.map((r) => [r.caseId, r.status])),
 			probes: new Map(value.probes.map((p) => [p.id, p])),
 		};
-		draft.agentId ||= state.agents[0]?.id ?? "";
 		const valid = new Set(state.cases.map(({ id }) => id));
 		for (const id of selection) if (!valid.has(id)) selection.delete(id);
 	}
 	function error(message, target = "error") {
 		if (!requests.signal.aborted && $(target)) $(target).textContent = message;
+	}
+	function caseListRoute(module = filters.module) {
+		return "cases" + (module ? "?" + new URLSearchParams({ module }) : "");
 	}
 	function updateCases() {
 		$("caseRows").innerHTML = caseRows(state, filters, selection);
@@ -115,7 +128,11 @@ export function mountDockerPage(root, tab, { id, selected, navigate }) {
 		return visibleCases(state, { query: wizardQuery, status: "", module: "" });
 	}
 	function updateWizardCases() {
-		$("wizardCases").innerHTML = wizardCases(wizardEntries(), selection);
+		$("wizardCases").innerHTML = wizardCases(
+			wizardEntries(),
+			selection,
+			state.agents,
+		);
 	}
 	function render() {
 		if (requests.signal.aborted) return;
@@ -180,6 +197,7 @@ export function mountDockerPage(root, tab, { id, selected, navigate }) {
 		render();
 		const { checks: result, token } = await api("batches/preflight", {
 			...draft,
+			agentId: draft.agentId || undefined,
 			policy: draft.policy || undefined,
 			caseIds: [...selection],
 		});
@@ -239,7 +257,8 @@ export function mountDockerPage(root, tab, { id, selected, navigate }) {
 			<dt>Agent</dt><dd>${esc(run.agentName)} · ${esc(task.agent.model)} · 修订 ${esc(agentRevision)}</dd>
 			<dt>本地镜像</dt><dd><code>${esc(imageReference || task.image)}</code></dd>
 			${imageReference ? `<dt>镜像 ID</dt><dd><code>${esc(task.image)}</code></dd>` : ""}
-			<dt>评分策略</dt><dd>${esc(policy[task.policy ?? "scripts"])}</dd></dl>
+			<dt>评分策略</dt><dd>${esc(policy[task.policy ?? "scripts"])}</dd>
+			<dt>裁判 Agent</dt><dd>${task.judge ? esc([run.snapshot.judgeAgent?.name, task.judge.model, "阈值 " + task.judge.threshold].filter(Boolean).join(" · ")) : "未使用"}</dd></dl>
 			${[
 				["任务描述", task.issue],
 				["修复测试", task.failToPass],
@@ -418,7 +437,12 @@ export function mountDockerPage(root, tab, { id, selected, navigate }) {
 					? "复制"
 					: x
 						? "编辑"
-						: "新建") + (k === "cases" ? " Docker 案例" : " Agent 配置");
+						: "新建") +
+			(k === "cases"
+				? " Docker 评测案例"
+				: k === "judges"
+					? "裁判 Agent"
+					: "执行 Agent");
 		let content = f(
 			"name",
 			"名称",
@@ -427,9 +451,29 @@ export function mountDockerPage(root, tab, { id, selected, navigate }) {
 			true,
 		);
 		if (k === "cases") {
+			const bindingOptions = (entries, id) => [
+				["", "未绑定"],
+				...entries.map(({ id, value }) => [id, value.name]),
+				...(id && !entries.some((entry) => entry.id === id)
+					? [[id, "配置已不可用，请重新绑定"]]
+					: []),
+			];
 			content +=
 				f("module", "案例模块", v.module || filters.module || "默认模块") +
 				f("tags", "标签（逗号分隔）", v.tags?.join("，")) +
+				f(
+					"agentId",
+					"执行 Agent",
+					v.agentId || "",
+					bindingOptions(state.agents, v.agentId),
+				) +
+				f(
+					"judgeAgentId",
+					"裁判 Agent",
+					v.judgeAgentId || "",
+					bindingOptions(state.judges, v.judgeAgentId),
+				) +
+				'<p class="field-hint wide">批次可以覆盖执行 Agent。LLM 评分使用案例绑定的裁判 Agent。<a href="#/docker/agents">管理 Agent 配置</a></p>' +
 				f("image", "本地镜像", v.image, "text", true) +
 				'<div class="wide"><div class="buttons">' +
 				button("检测镜像", "checkImage") +
@@ -454,11 +498,13 @@ export function mountDockerPage(root, tab, { id, selected, navigate }) {
 					"排除路径（每行一个，可选）",
 					v.excludePaths?.join("\n"),
 					"area",
-				) +
-				f("endpoint", "裁判 API 完整地址（可选）", v.judge?.endpoint) +
-				f("judgeModel", "裁判模型", v.judge?.model) +
-				f("threshold", "通过阈值", v.judge?.threshold ?? 80, "number") +
-				f("judgeEnv", "裁判凭据环境变量", v.judge?.apiKeyEnv);
+				);
+		} else if (k === "judges") {
+			content +=
+				f("endpoint", "裁判 API 地址", v.endpoint, "url", true) +
+				f("model", "裁判模型", v.model) +
+				f("threshold", "通过阈值", v.threshold ?? 80, "number") +
+				f("apiKeyEnv", "裁判凭据环境变量", v.apiKeyEnv, "text", true);
 		} else {
 			content +=
 				f("adapter", "适配器", v.adapter || "opencode", [
@@ -519,13 +565,16 @@ export function mountDockerPage(root, tab, { id, selected, navigate }) {
 			$("f_adapter").onchange = toggle;
 			toggle();
 		}
-		$("editor").showModal();
+		if (!newCasePage) $("editor").showModal();
 	}
-	$("dismiss").onclick = () => $("editor").close();
+	$("dismiss").onclick = () =>
+		newCasePage ? go(caseListRoute()) : $("editor").close();
+	$("edit").oninput = () => error("", "formError");
 	$("edit").onsubmit = async (e) => {
 		e.preventDefault();
 		if (busy || $("save").hidden) return;
 		busy = true;
+		error("", "formError");
 		const button = $("save");
 		button.disabled = true;
 		try {
@@ -543,30 +592,33 @@ export function mountDockerPage(root, tab, { id, selected, navigate }) {
 							.filter(Boolean),
 					),
 				];
-				if (v.endpoint)
-					v.judge = {
-						endpoint: v.endpoint,
-						model: v.judgeModel,
-						threshold: Number(v.threshold),
-						apiKeyEnv: v.judgeEnv || undefined,
-					};
-				for (const key of ["endpoint", "judgeModel", "threshold", "judgeEnv"])
-					delete v[key];
+				v.agentId ||= undefined;
+				v.judgeAgentId ||= undefined;
 				for (const key of ["includePaths", "excludePaths"])
 					v[key] = v[key]
 						.split("\n")
 						.map((s) => s.trim())
 						.filter(Boolean);
-			} else
+			} else if (kind === "judges") {
+				v.endpoint = v.endpoint.trim();
+				v.model = v.model.trim();
+				v.threshold = v.threshold.trim() ? Number(v.threshold) : null;
+				v.apiKeyEnv = v.apiKeyEnv.trim() || undefined;
+			} else {
 				v.env = v.env
 					.split("\n")
 					.map((s) => s.trim())
 					.filter(Boolean);
+			}
 			await api(kind, {
 				id: editing?.id,
 				revision: editing?.revision,
-				value: { ...editing?.value, ...v, judge: v.judge },
+				value: { ...editing?.value, ...v },
 			});
+			if (newCasePage) {
+				go(caseListRoute(filters.module ? v.module : ""));
+				return;
+			}
 			await loadCatalog();
 			$("editor").close();
 			render();
@@ -585,6 +637,12 @@ export function mountDockerPage(root, tab, { id, selected, navigate }) {
 		switch (key) {
 			case "new":
 				editor(tab);
+				break;
+			case "newJudge":
+				editor("judges");
+				break;
+			case "editJudge":
+				editor("judges", await api("judges/" + value));
 				break;
 			case "module":
 				filters.module = value;
@@ -737,6 +795,7 @@ export function mountDockerPage(root, tab, { id, selected, navigate }) {
 				try {
 					const result = await api("batches", {
 						...draft,
+						agentId: draft.agentId || undefined,
 						policy: draft.policy || undefined,
 						caseIds: [...selection],
 						token: preflightToken,
@@ -905,6 +964,17 @@ export function mountDockerPage(root, tab, { id, selected, navigate }) {
 		}
 		if (tab === "runs") batches = await api("batches");
 		else await loadCatalog();
+		if (newCasePage) {
+			const form = $("edit");
+			form.classList.add("case-page-form");
+			$("page").replaceChildren(form);
+			$("dismiss").textContent = "返回案例列表";
+			const title = document.createElement("h1");
+			title.id = "title";
+			$("title").replaceWith(title);
+			editor("cases");
+			return;
+		}
 		render();
 	}
 	initialize().catch((failure) => {

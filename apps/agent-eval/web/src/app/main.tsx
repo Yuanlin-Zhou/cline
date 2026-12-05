@@ -214,6 +214,10 @@ const router = createHashRouter([
 						element: <DockerPage key="cases" section="cases" />,
 					},
 					{
+						path: "cases/new",
+						element: <DockerPage key="case-new" section="case-new" />,
+					},
+					{
 						path: "agents",
 						element: <DockerPage key="agents" section="agents" />,
 					},

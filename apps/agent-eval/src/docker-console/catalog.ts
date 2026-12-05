@@ -5,14 +5,19 @@ import type { DockerTask } from "../infrastructure/docker/task.js";
 export type CaseConfig = Omit<DockerTask, "agent"> & {
 	name: string;
 	module?: string;
+	agentId?: string;
+	judgeAgentId?: string;
 	tags?: string[];
 };
 export type AgentConfig = DockerTask["agent"] & { name: string };
-export type Kind = "cases" | "agents";
+export type JudgeAgentConfig = NonNullable<DockerTask["judge"]> & {
+	name: string;
+};
+export type Kind = "cases" | "agents" | "judges";
 export type Entry = {
 	id: string;
 	revision: number;
-	value: CaseConfig | AgentConfig;
+	value: CaseConfig | AgentConfig | JudgeAgentConfig;
 };
 
 export async function catalog(sql: Database, mode: string) {
@@ -61,6 +66,8 @@ export async function catalog(sql: Database, mode: string) {
 				"policy",
 				"adapter",
 				"env",
+				"agentId",
+				"judgeAgentId",
 			] as const;
 			if (collection)
 				return collection
@@ -72,7 +79,7 @@ export async function catalog(sql: Database, mode: string) {
 								id: 1,
 								revision: 1,
 								...Object.fromEntries(
-									fields.map((field) => ["value." + field, 1]),
+									[...fields].map((field) => ["value." + field, 1]),
 								),
 							},
 						},
@@ -87,9 +94,11 @@ export async function catalog(sql: Database, mode: string) {
 				const record = JSON.parse(value);
 				return {
 					...row,
-					value: Object.fromEntries(
-						fields.map((field) => [field, record[field]]),
-					),
+					value: {
+						...Object.fromEntries(
+							fields.map((field) => [field, record[field]]),
+						),
+					},
 				};
 			});
 		},

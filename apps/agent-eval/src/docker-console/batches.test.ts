@@ -42,8 +42,8 @@ test("legacy rows remain readable and batches respect concurrency and attempt hi
 		concurrency: 1,
 		policy: null,
 	};
-	store.create(batch, [{ caseName: "案例", snapshot }]);
-	store.create(batch, [{ caseName: "案例", snapshot }]);
+	store.create(batch, [{ caseName: "案例", agentName: "CLI", snapshot }]);
+	store.create(batch, [{ caseName: "案例", agentName: "CLI", snapshot }]);
 	expect(store.detail("batch")?.total).toBe(2);
 	const first = store.pending()!;
 	sql.run("UPDATE runs SET status='running' WHERE id=?", [first.id]);

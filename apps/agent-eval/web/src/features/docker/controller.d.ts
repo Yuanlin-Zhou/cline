@@ -3,6 +3,7 @@ export function mountDockerPage(
 	section: string,
 	options: {
 		id?: string;
+		initialModule?: string;
 		selected?: string[];
 		navigate: (path: string, selected?: string[]) => void;
 	},

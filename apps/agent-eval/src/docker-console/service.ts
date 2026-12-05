@@ -20,6 +20,8 @@ import {
 	catalog,
 	type AgentConfig,
 	type CaseConfig,
+	type Entry,
+	type JudgeAgentConfig,
 	type Kind,
 } from "./catalog.js";
 import {
@@ -45,9 +47,68 @@ function saveArtifact(target: string, data: string | Buffer) {
 	renameSync(temporary, target);
 }
 
+function validateJudge(judge: unknown) {
+	if (!judge || typeof judge !== "object" || Array.isArray(judge))
+		throw Error("裁判配置须为对象");
+	const { endpoint, model, threshold, apiKeyEnv } = judge as Record<
+		string,
+		unknown
+	>;
+	const url = typeof endpoint === "string" ? URL.parse(endpoint) : null;
+	if (
+		!url ||
+		!["http:", "https:"].includes(url.protocol) ||
+		url.username ||
+		url.password
+	)
+		throw Error("请填写有效的裁判 HTTP(S) API 地址，凭据请使用环境变量");
+	if (typeof model !== "string" || !model.trim()) throw Error("请填写裁判模型");
+	if (
+		typeof threshold !== "number" ||
+		!Number.isFinite(threshold) ||
+		threshold < 0 ||
+		threshold > 100
+	)
+		throw Error("裁判通过阈值须为 0–100");
+	if (
+		apiKeyEnv !== undefined &&
+		(typeof apiKeyEnv !== "string" ||
+			!/^[A-Za-z_][A-Za-z0-9_]*$/.test(apiKeyEnv))
+	)
+		throw Error("裁判凭据须使用环境变量名");
+}
+
+function taskForCase(
+	config: CaseConfig,
+	agent: AgentConfig,
+	judge?: JudgeAgentConfig,
+	override?: DockerTask["policy"],
+): DockerTask {
+	const policy = override ?? config.policy ?? "scripts";
+	if (!policyValues.includes(policy)) throw Error("未知评分策略");
+	const selectedJudge =
+		policy === "scripts" || !judge
+			? config.judge
+			: {
+					endpoint: judge.endpoint,
+					model: judge.model,
+					threshold: judge.threshold,
+					apiKeyEnv: judge.apiKeyEnv,
+				};
+	if (policy !== "scripts" && !selectedJudge)
+		throw Error("该评分策略需要 LLM 裁判，请绑定裁判 Agent 或改用脚本评分");
+	return { ...config, policy, judge: selectedJudge, agent };
+}
+
 function validate(kind: Kind, v: Record<string, unknown>) {
 	if (!v || typeof v !== "object" || Array.isArray(v))
 		throw Error("配置须为对象");
+	if (kind === "judges") {
+		if (typeof v.name !== "string" || !v.name.trim())
+			throw Error("请填写裁判 Agent 名称");
+		validateJudge(v);
+		return;
+	}
 	const required =
 		kind === "cases"
 			? [
@@ -83,6 +144,16 @@ function validate(kind: Kind, v: Record<string, unknown>) {
 			throw Error("凭据须使用环境变量名");
 	} else {
 		if (
+			v.agentId !== undefined &&
+			(typeof v.agentId !== "string" || !uuid.test(v.agentId))
+		)
+			throw Error("请选择已有的执行 Agent");
+		if (
+			v.judgeAgentId !== undefined &&
+			(typeof v.judgeAgentId !== "string" || !uuid.test(v.judgeAgentId))
+		)
+			throw Error("请选择已有的裁判 Agent");
+		if (
 			v.module !== undefined &&
 			(typeof v.module !== "string" || !v.module.trim())
 		)
@@ -104,8 +175,6 @@ function validate(kind: Kind, v: Record<string, unknown>) {
 			throw Error("容器路径必须为绝对路径");
 		if (!policyValues.includes(String(v.policy ?? "scripts")))
 			throw Error("未知评分策略");
-		if (v.policy && v.policy !== "scripts" && !v.judge)
-			throw Error("该策略需要裁判配置");
 	}
 }
 
@@ -287,9 +356,28 @@ export async function createDockerConsole(
 	);
 	kick();
 
+	async function resolveJudgeAgent(
+		config: CaseConfig,
+		policy?: DockerTask["policy"],
+		cache = new Map<string, Entry | null>(),
+	) {
+		const id = config.judgeAgentId;
+		if (!id || (policy ?? config.policy ?? "scripts") === "scripts")
+			return undefined;
+		if (!cache.has(id)) cache.set(id, await repo.get("judges", id));
+		const judge = cache.get(id);
+		if (!judge) throw Error("案例绑定的裁判 Agent 已不存在，请重新绑定");
+		return judge;
+	}
+	const judgeIdentity = (entry: Entry) => ({
+		id: entry.id,
+		revision: entry.revision,
+		name: entry.value.name,
+	});
+
 	async function prepareBatch(data: {
 		caseIds: string[];
-		agentId: string;
+		agentId?: string;
 		name: string;
 		note?: string;
 		rounds: number;
@@ -301,11 +389,9 @@ export async function createDockerConsole(
 			!Array.isArray(caseIds) ||
 			!caseIds.length ||
 			!caseIds.every((id) => typeof id === "string" && uuid.test(id)) ||
-			new Set(caseIds).size !== caseIds.length ||
-			typeof agentId !== "string" ||
-			!uuid.test(agentId)
+			new Set(caseIds).size !== caseIds.length
 		) {
-			throw Error("请选择已有且不重复的案例和 Agent");
+			throw Error("请选择已有且不重复的案例");
 		}
 		if (
 			typeof name !== "string" ||
@@ -324,8 +410,13 @@ export async function createDockerConsole(
 			throw Error("轮数须为 1–100，并发须为 1–" + maxConcurrency);
 		if (policy !== undefined && !policyValues.includes(policy))
 			throw Error("未知评分策略");
-		const agent = await repo.get("agents", agentId);
-		if (!agent) throw Error("Agent 配置已不存在，请重新选择");
+		if (
+			agentId !== undefined &&
+			(typeof agentId !== "string" || !uuid.test(agentId))
+		)
+			throw Error("请选择有效的批次 Agent");
+		const agents = new Map<string, Entry | null>();
+		const judges = new Map<string, Entry | null>();
 		const images = new Map<
 			string,
 			Awaited<ReturnType<typeof checkLocalImage>>
@@ -333,11 +424,17 @@ export async function createDockerConsole(
 		const checks: {
 			caseId: string;
 			caseName: string;
+			agentName?: string;
+			judgeAgentName?: string;
 			image?: string;
 			imageId?: string;
 			error?: string;
 		}[] = [];
-		const cases: { caseName: string; snapshot: RunSnapshot }[] = [];
+		const cases: {
+			caseName: string;
+			agentName: string;
+			snapshot: RunSnapshot;
+		}[] = [];
 		for (const caseId of caseIds) {
 			const entry = await repo.get("cases", caseId);
 			const caseName = entry?.value.name ?? "案例已不存在";
@@ -346,16 +443,28 @@ export async function createDockerConsole(
 			try {
 				if (!entry) throw Error("案例已不存在，请重新选择");
 				const config = entry.value as CaseConfig;
-				const task: DockerTask = {
-					...config,
-					policy: policy ?? config.policy,
-					agent: agent.value as AgentConfig,
-				};
+				const selectedAgentId = agentId ?? config.agentId;
+				if (!selectedAgentId)
+					throw Error("案例未绑定默认 Agent，请绑定后重试或为批次指定 Agent");
+				if (!agents.has(selectedAgentId))
+					agents.set(
+						selectedAgentId,
+						await repo.get("agents", selectedAgentId),
+					);
+				const agent = agents.get(selectedAgentId);
+				if (!agent) throw Error("Agent 配置已不存在，请重新选择");
+				check.agentName = agent.value.name;
+				const judge = await resolveJudgeAgent(config, policy, judges);
+				if (judge) check.judgeAgentName = judge.value.name;
+				const task = taskForCase(
+					config,
+					agent.value as AgentConfig,
+					judge?.value as JudgeAgentConfig | undefined,
+					policy,
+				);
 				validateDockerTask(task);
 				if (task.judge) {
-					const endpoint = URL.parse(task.judge.endpoint);
-					if (!endpoint || !["http:", "https:"].includes(endpoint.protocol))
-						throw Error("裁判 API 地址无效");
+					validateJudge(task.judge);
 					if (task.judge.apiKeyEnv && !process.env[task.judge.apiKeyEnv])
 						throw Error("裁判凭据未配置");
 				}
@@ -375,11 +484,13 @@ export async function createDockerConsole(
 				check.imageId = image.imageId;
 				cases.push({
 					caseName,
+					agentName: agent.value.name,
 					snapshot: {
 						caseId,
-						agentId,
+						agentId: selectedAgentId,
 						caseRevision: entry.revision,
 						agentRevision: agent.revision,
+						judgeAgent: judge && judgeIdentity(judge),
 						imageReference: task.image,
 						task: { ...task, image: image.imageId },
 					},
@@ -394,7 +505,9 @@ export async function createDockerConsole(
 			configuration: {
 				name: name.trim(),
 				note: note?.trim() ?? "",
-				agentName: agent.value.name,
+				agentName: agentId
+					? (agents.get(agentId)?.value.name ?? "指定 Agent")
+					: "沿用案例绑定",
 				rounds,
 				concurrency,
 				policy: policy ?? null,
@@ -484,10 +597,23 @@ export async function createDockerConsole(
 				);
 				const entries: { id: string; revision: number; value: CaseConfig }[] =
 					[];
+				const agentIds = values.some((value) => value?.agentId)
+					? new Set((await repo.list("agents")).map(({ id }) => id))
+					: new Set<string>();
+				const judgeIds = values.some((value) => value?.judgeAgentId)
+					? new Set((await repo.list("judges")).map(({ id }) => id))
+					: new Set<string>();
 				const items = values.map(
 					(raw: Record<string, unknown>, index: number) => {
 						try {
 							validate("cases", raw);
+							if (typeof raw.agentId === "string" && !agentIds.has(raw.agentId))
+								throw Error("绑定的执行 Agent 在当前目录中不存在");
+							if (
+								typeof raw.judgeAgentId === "string" &&
+								!judgeIds.has(raw.judgeAgentId)
+							)
+								throw Error("绑定的裁判 Agent 在当前目录中不存在");
 							const value = (
 								module ? { ...raw, module: module.trim() } : raw
 							) as CaseConfig;
@@ -535,6 +661,8 @@ export async function createDockerConsole(
 								snapshot.caseRevision,
 								snapshot.agentId,
 								snapshot.agentRevision,
+								snapshot.judgeAgent?.id,
+								snapshot.judgeAgent?.revision,
 								snapshot.task.image,
 							]),
 						]),
@@ -604,7 +732,7 @@ export async function createDockerConsole(
 					return Response.json({ attempts }, { status: 202 });
 				}
 			}
-			const entry = /^\/(cases|agents)\/([a-f0-9-]{36})$/.exec(route);
+			const entry = /^\/(cases|agents|judges)\/([a-f0-9-]{36})$/.exec(route);
 			if (request.method === "GET" && entry) {
 				const record = await repo.get(entry[1] as Kind, entry[2]);
 				return record
@@ -624,17 +752,30 @@ export async function createDockerConsole(
 					) WHERE position=1`)
 						.all(),
 					agents: await repo.list("agents"),
+					judges: await repo.list("judges"),
 					probes: sql.query("SELECT * FROM agent_probes").all(),
 					runs: url.searchParams.has("catalog") ? [] : rows(),
 					storage: mode,
 				});
 			if (
 				request.method === "POST" &&
-				(route === "/cases" || route === "/agents")
+				["/cases", "/agents", "/judges"].includes(route)
 			) {
 				const kind = route.slice(1) as Kind;
 				const { id, revision, value } = await request.json();
 				validate(kind, value);
+				if (
+					kind === "cases" &&
+					value.agentId &&
+					!(await repo.get("agents", value.agentId))
+				)
+					throw Error("执行 Agent 配置已不存在，请重新选择");
+				if (
+					kind === "cases" &&
+					value.judgeAgentId &&
+					!(await repo.get("judges", value.judgeAgentId))
+				)
+					throw Error("裁判 Agent 配置已不存在，请重新选择");
 				if (id && (!Number.isSafeInteger(revision) || revision < 1))
 					throw Error("无效修订号");
 				return Response.json(
@@ -643,17 +784,23 @@ export async function createDockerConsole(
 			}
 			if (request.method === "POST" && route === "/runs") {
 				const { caseId, agentId, policy } = await request.json();
-				const [c, a] = await Promise.all([
-					repo.get("cases", caseId),
-					repo.get("agents", agentId),
-				]);
-				if (!c || !a) throw Error("请选择已有案例和 Agent");
-				const task: DockerTask = {
-					...(c.value as CaseConfig),
-					policy: policy ?? (c.value as CaseConfig).policy,
-					agent: a.value as AgentConfig,
-				};
-				validate("cases", task as unknown as Record<string, unknown>);
+				const c = await repo.get("cases", caseId);
+				if (!c) throw Error("请选择已有案例");
+				const config = c.value as CaseConfig;
+				const selectedAgentId = agentId ?? config.agentId;
+				const a =
+					typeof selectedAgentId === "string" && uuid.test(selectedAgentId)
+						? await repo.get("agents", selectedAgentId)
+						: null;
+				if (!a || !selectedAgentId)
+					throw Error("请选择已有 Agent 或绑定案例的默认 Agent");
+				const judge = await resolveJudgeAgent(config, policy);
+				const task = taskForCase(
+					config,
+					a.value as AgentConfig,
+					judge?.value as JudgeAgentConfig | undefined,
+					policy,
+				);
 				const id = randomUUID();
 				batches.insertRun.run(
 					id,
@@ -662,9 +809,10 @@ export async function createDockerConsole(
 					new Date().toISOString(),
 					JSON.stringify({
 						caseId,
-						agentId,
+						agentId: selectedAgentId,
 						caseRevision: c.revision,
 						agentRevision: a.revision,
+						judgeAgent: judge && judgeIdentity(judge),
 						task,
 					}),
 					null,

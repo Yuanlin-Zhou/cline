@@ -7,7 +7,7 @@ import panel from "./panel.html?raw";
 export default function DockerPage({ section }: { section: string }) {
 	const host = useRef<HTMLDivElement>(null);
 	const { id } = useParams();
-	const { state } = useLocation();
+	const { search, state } = useLocation();
 	const navigate = useNavigate();
 	useEffect(() => {
 		const root =
@@ -15,9 +15,10 @@ export default function DockerPage({ section }: { section: string }) {
 		root.innerHTML = `<style>${stylesheet}</style>${panel}`;
 		return mountDockerPage(root, section, {
 			id,
+			initialModule: new URLSearchParams(search).get("module") ?? "",
 			selected: state?.selected,
 			navigate: (path, selected) => navigate(path, { state: { selected } }),
 		});
-	}, [section, id, state, navigate]);
+	}, [section, id, search, state, navigate]);
 	return <div ref={host} />;
 }

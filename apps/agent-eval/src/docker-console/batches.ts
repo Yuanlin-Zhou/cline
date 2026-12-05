@@ -8,6 +8,7 @@ export type RunSnapshot = {
 	agentId: string;
 	caseRevision: number;
 	agentRevision: number;
+	judgeAgent?: { id: string; revision: number; name: string };
 	task: DockerTask;
 	imageReference?: string;
 };
@@ -137,7 +138,10 @@ export function batchStore(sql: Database) {
 		has: (id: string) => !!getBatch.get(id),
 		insertRun,
 		create: sql.transaction(
-			(batch: Batch, cases: { caseName: string; snapshot: RunSnapshot }[]) => {
+			(
+				batch: Batch,
+				cases: { caseName: string; agentName: string; snapshot: RunSnapshot }[],
+			) => {
 				if (getBatch.get(batch.id)) return;
 				sql.run("INSERT INTO batches VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [
 					batch.id,
@@ -150,12 +154,12 @@ export function batchStore(sql: Database) {
 					batch.policy ?? null,
 				]);
 				for (let round = 1; round <= batch.rounds; round++) {
-					for (const { caseName, snapshot } of cases) {
+					for (const { caseName, agentName, snapshot } of cases) {
 						const id = crypto.randomUUID();
 						insertRun.run(
 							id,
 							caseName,
-							batch.agentName,
+							agentName,
 							batch.createdAt,
 							JSON.stringify(snapshot),
 							batch.id,
