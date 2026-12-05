@@ -1,0 +1,19 @@
+{
+  "name": "快速开始 · 修复整数最大值",
+  "image": "agent-eval-quickstart:max-v1",
+  "repoPath": "/demo",
+  "execPath": "/demo",
+  "issue": "修复 max.sh，让它输出两个整数中较大的一个。保留已有正确行为。",
+  "reference": "第二个数较大时应输出第二个参数；覆盖负数、相等和第一个数较大的情况。",
+  "failToPass": "test \"$(sh max.sh -8 -3)\" = \"-3\" && test \"$(sh max.sh 2 8)\" = \"8\"",
+  "passToPass": "test \"$(sh max.sh 9 2)\" = \"9\" && test \"$(sh max.sh 0 0)\" = \"0\"",
+  "policy": "scripts",
+  "agent": {
+    "name": "快速开始 · 固定修复 CLI",
+    "adapter": "command",
+    "model": "scripted-demo",
+    "install": "printf \"%s\\n\" demo-v1 > /tmp/demo-version",
+    "versionScript": "cat /tmp/demo-version",
+    "runScript": "prompt=$(cat)\nif [ \"$prompt\" = \"你好\" ]; then\n  echo '{\"reply\":\"你好\"}'\n  exit 0\nfi\ncat > max.sh <<'FIXED'\n# Print the larger of two integers.\nif [ \"$1\" -gt \"$2\" ]; then\n    echo \"$1\"\nelse\n    echo \"$2\"\nfi\nFIXED\necho '{\"reply\":\"已修复第二个参数较大时的返回值。\"}'"
+  }
+}
