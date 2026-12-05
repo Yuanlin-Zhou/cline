@@ -2,7 +2,11 @@ import type { Database } from "bun:sqlite";
 import type { Collection, MongoClient } from "mongodb";
 import type { DockerTask } from "../infrastructure/docker/task.js";
 
-export type CaseConfig = Omit<DockerTask, "agent"> & { name: string };
+export type CaseConfig = Omit<DockerTask, "agent"> & {
+	name: string;
+	module?: string;
+	tags?: string[];
+};
 export type AgentConfig = DockerTask["agent"] & { name: string };
 export type Kind = "cases" | "agents";
 export type Entry = {
@@ -48,6 +52,16 @@ export async function catalog(sql: Database, mode: string) {
 			return row && { ...row, value: JSON.parse(row.value) };
 		},
 		async list(kind: Kind) {
+			const fields = [
+				"name",
+				"image",
+				"model",
+				"module",
+				"tags",
+				"policy",
+				"adapter",
+				"env",
+			] as const;
 			if (collection)
 				return collection
 					.find(
@@ -57,29 +71,52 @@ export async function catalog(sql: Database, mode: string) {
 								_id: 0,
 								id: 1,
 								revision: 1,
-								"value.name": 1,
-								"value.image": 1,
-								"value.model": 1,
+								...Object.fromEntries(
+									fields.map((field) => ["value." + field, 1]),
+								),
 							},
 						},
 					)
 					.toArray();
 			const rows = sql
 				.query(
-					"SELECT id, revision, json_extract(value,'$.name') AS name,json_extract(value,'$.model') AS model,json_extract(value,'$.image') AS image FROM catalog WHERE kind=? ORDER BY rowid",
+					"SELECT id, revision, value FROM catalog WHERE kind=? ORDER BY rowid",
 				)
-				.all(kind) as {
-				id: string;
-				revision: number;
-				name: string;
-				model: string | null;
-				image: string | null;
-			}[];
-			return rows.map(({ id, revision, ...value }) => ({
-				id,
-				revision,
-				value,
-			}));
+				.all(kind) as { id: string; revision: number; value: string }[];
+			return rows.map(({ value, ...row }) => {
+				const record = JSON.parse(value);
+				return {
+					...row,
+					value: Object.fromEntries(
+						fields.map((field) => [field, record[field]]),
+					),
+				};
+			});
+		},
+		async insertCases(entries: Entry[]) {
+			if (collection) {
+				if (!entries.length || !client) return;
+				await client.withSession(async (session) =>
+					session.withTransaction(async () => {
+						await collection.insertMany(
+							entries.map((entry) => ({
+								...entry,
+								_id: entry.id,
+								kind: "cases",
+							})),
+							{ session },
+						);
+					}),
+				);
+				return;
+			}
+			sql.transaction(() => {
+				const insert = sql.query(
+					"INSERT INTO catalog VALUES(?, 'cases', 1, ?)",
+				);
+				for (const entry of entries)
+					insert.run(entry.id, JSON.stringify(entry.value));
+			})();
 		},
 		async save(
 			kind: Kind,

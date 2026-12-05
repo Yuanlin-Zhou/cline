@@ -1,312 +1,261 @@
-export function mountDockerPage(root, section) {
-	const $ = (id) => root.getElementById(id);
-	const esc = (v) =>
-		String(v ?? "").replace(
-			/[&<>"']/g,
-			(c) =>
-				({
-					"&": "&amp;",
-					"<": "&lt;",
-					">": "&gt;",
-					'"': "&quot;",
-					"'": "&#39;",
-				})[c],
-		);
-	const api = async (route, data) => {
-		const r = await fetch(
-			"/api/docker-eval/" + route,
-			data === undefined
+import {
+	agentList,
+	batchDetail,
+	batchItems,
+	batchList,
+	batchRows,
+	batchWizard,
+	button,
+	caseList,
+	caseRows,
+	count,
+	esc,
+	isActive,
+	opts,
+	policy,
+	preflight,
+	stages,
+	tag,
+	time,
+	visibleCases,
+	wizardCases,
+} from "./views.js";
+
+export function mountDockerPage(root, tab, { id, selected, navigate }) {
+	const $ = (name) => root.getElementById(name);
+	const requests = new AbortController();
+	async function api(route, data) {
+		const response = await fetch("/api/docker-eval/" + route, {
+			signal: requests.signal,
+			...(data === undefined
 				? {}
 				: {
 						method: "POST",
 						headers: { "content-type": "application/json" },
 						body: JSON.stringify(data),
-					},
-		);
-		const v = await r.json();
-		if (!r.ok) throw Error(v.error || "请求失败");
-		return v;
+					}),
+		});
+		const value = await response.json().catch(() => null);
+		if (!response.ok)
+			throw Object.assign(
+				new Error(
+					value?.error ||
+						(response.status === 404
+							? "记录不存在"
+							: "请求失败 (" + response.status + ")"),
+				),
+				{ value },
+			);
+		return value;
+	}
+	const selection = new Set(selected);
+	const filters = { query: "", status: "", module: "" };
+	const draft = {
+		id: crypto.randomUUID(),
+		name: "",
+		note: "",
+		agentId: "",
+		policy: "",
+		rounds: 1,
+		concurrency: 1,
 	};
-	const labels = {
-		queued: "排队中",
-		running: "执行中",
-		started: "执行中",
-		completed: "完成",
-		passed: "通过",
-		failed: "未通过",
-		error: "错误",
-		inconclusive: "无法判定",
-		cancelled: "已取消",
-		interrupted: "已中断",
-		pending: "待执行",
-		skipped: "跳过",
-	};
-	const policy = {
-		scripts: "脚本决定",
-		llm: "LLM 决定",
-		all: "两者均通过",
-		any: "任一通过",
-	};
-	const stages = {
-		"image.check": "检查本地镜像",
-		"baseline.fail_to_pass": "原始代码 · 修复测试",
-		"baseline.pass_to_pass": "原始代码 · 回归测试",
-		"container.start": "启动解题容器",
-		"workspace.baseline": "建立源码基线",
-		"agent.install": "安装 Agent",
-		"agent.probe": "检查模型可用性",
-		"agent.task": "执行正式任务",
-		"patch.collect": "采集 patch",
-		"solution.cleanup": "清理解题容器",
-		"grade.fail_to_pass": "修复后 · 修复测试",
-		"grade.pass_to_pass": "修复后 · 回归测试",
-		"grade.llm": "LLM 评审 patch",
-	};
-	const tag = (s) =>
-		'<span class="tag ' + esc(s) + '">' + esc(labels[s] || s) + "</span>";
-	const time = (ms) =>
-		ms == null ? "—" : ms < 1000 ? ms + " ms" : (ms / 1000).toFixed(1) + " s";
-	const opts = (items, val) =>
-		items
-			.map(
-				([k, v]) =>
-					'<option value="' +
-					esc(k) +
-					'" ' +
-					(k === val ? "selected" : "") +
-					">" +
-					esc(v) +
-					"</option>",
-			)
-			.join("");
-	let lastDetail = "";
-	let state = { cases: [], agents: [], runs: [] },
-		tab = section,
-		selected = "",
-		selectedCase = "",
-		selectedAgent = "",
-		override = "",
-		editing = null,
-		kind = "",
+	let state = { cases: [], agents: [], recent: new Map(), probes: new Map() };
+	let batches = [],
+		batch,
+		step = 0,
+		checks,
+		preflightToken,
+		editing,
+		kind,
 		busy = false,
-		loading = false,
-		viewToken = 0;
-	async function refresh() {
-		state = await api("state");
-	}
-	function alertError(e) {
-		$("error").textContent = e.message || String(e);
-	}
-	function table() {
-		const list = state[tab];
-		return (
-			'<div class="line top"><h2>' +
-			(tab === "cases" ? "案例" : "Agent 配置") +
-			'</h2><button class="primary" id="new">新增' +
-			(tab === "cases" ? "案例" : " Agent") +
-			'</button></div><section class="card">' +
-			(list.length
-				? list
-						.map(
-							(x) =>
-								'<div class="listrow"><strong>' +
-								esc(x.value.name) +
-								"</strong><code>" +
-								esc(x.value.image || x.value.model) +
-								"</code><small>修订 " +
-								x.revision +
-								'</small><button data-edit="' +
-								esc(x.id) +
-								'">编辑</button></div>',
-						)
-						.join("")
-				: '<p class="empty">尚无配置。请先新增' +
-					(tab === "cases" ? "一个案例" : "一个 Agent") +
-					"。</p>") +
-			"</section>"
-		);
-	}
-	let compareCase = "";
-	async function comparison() {
-		const selection = $("compareCase");
-		if (!selection) return;
-		compareCase = selection.value;
-		const chosen = compareCase;
-		const runs = await api("compare/" + chosen);
-		if (tab !== "compare" || chosen !== compareCase) return;
-		$("comparison").innerHTML = runs.length
-			? "<table><thead><tr>" +
-				[
-					"Agent / 模型",
-					"运行时间",
-					"结论",
-					"轮次",
-					"输入 / 输出 token",
-					"任务耗时",
-					"脚本",
-					"LLM",
-				]
-					.map((x) => "<th>" + x + "</th>")
-					.join("") +
-				"</tr></thead><tbody>" +
-				runs
-					.map(
-						(r) =>
-							"<tr><td><strong>" +
-							esc(r.agentName) +
-							"</strong><br><small>" +
-							esc(r.model) +
-							"</small></td><td>" +
-							esc(new Date(r.createdAt).toLocaleString()) +
-							"</td><td>" +
-							tag(r.status) +
-							"</td><td>" +
-							esc(r.steps ?? "—") +
-							"</td><td>" +
-							esc(r.input ?? "—") +
-							" / " +
-							esc(r.output ?? "—") +
-							"</td><td>" +
-							time(r.durationMs) +
-							"</td><td>" +
-							(r.scripts == null ? "—" : tag(r.scripts ? "passed" : "failed")) +
-							"</td><td>" +
-							esc(r.score ?? "—") +
-							"</td></tr>",
-					)
-					.join("") +
-				"</tbody></table>"
-			: '<p class="empty">尚无该案例的运行记录</p>';
-	}
-	function draw() {
-		lastDetail = "";
-		if (tab === "compare") {
-			$("page").innerHTML =
-				'<h2>结果对比</h2><section class="card"><label class="filter">选择案例<select id="compareCase">' +
-				opts(
-					state.cases.map((x) => [x.id, x.value.name]),
-					compareCase,
-				) +
-				'</select></label><div id="comparison"></div></section>';
-			$("compareCase").onchange = () => comparison().catch(alertError);
-			if (state.cases.length) comparison().catch(alertError);
-			else $("comparison").textContent = "尚无案例";
-			return;
-		}
-		if (tab !== "runs") {
-			$("page").innerHTML = table();
-			$("new").onclick = () => editor(tab);
-			root.querySelectorAll("[data-edit]").forEach((button) => {
-				button.onclick = async () => {
-					const section = tab;
-					try {
-						const record = await api(section + "/" + button.dataset.edit);
-						if (tab === section) editor(section, record);
-					} catch (error) {
-						alertError(error);
-					}
-				};
-			});
-			return;
-		}
-		if ((!state.cases.length || !state.agents.length) && !state.runs.length) {
-			const needsCase = !state.cases.length;
-			$("page").innerHTML =
-				'<section class="card setup"><h2>准备第一次评测</h2><p>' +
-				(needsCase
-					? "先添加案例，指定本地镜像、任务和验收脚本。"
-					: "案例已就绪。配置一个 Agent 后即可开始运行。") +
-				'</p><a class="button primary" href="#/docker/' +
-				(needsCase ? 'cases">添加案例' : 'agents">配置 Agent') +
-				"</a><details><summary>试跑内置示例</summary><p>保持 Web 服务运行，在评测系统目录的新终端执行：</p><pre>docker build -t agent-eval-quickstart:max-v1 examples/docker-quickstart\nbun examples/docker-quickstart/start.ts " +
-				esc(location.origin) +
-				"</pre><p>示例通过固定 CLI 修复一行代码，无需模型密钥。</p></details></section>";
-			return;
-		}
-		$("page").innerHTML =
-			'<h2>发起评测</h2><section class="card launch"><label>案例<select id="case">' +
-			opts(
-				state.cases.map((x) => [x.id, x.value.name]),
-				selectedCase,
-			) +
-			'</select></label><label>Agent<select id="agent">' +
-			opts(
-				state.agents.map((x) => [x.id, x.value.name]),
-				selectedAgent,
-			) +
-			'</select></label><label>最终判定<select id="policy">' +
-			opts([["", "沿用案例配置"], ...Object.entries(policy)], override) +
-			'</select></label><button class="primary" id="launch">开始运行</button></section><div class="grid"><section class="card"><h2>运行记录</h2><div id="history"></div></section><section class="card sections" id="detail"></section></div>';
-		$("launch").disabled = !state.cases.length || !state.agents.length;
-		$("case").onchange = (e) => (selectedCase = e.target.value);
-		$("agent").onchange = (e) => (selectedAgent = e.target.value);
-		$("policy").onchange = (e) => (override = e.target.value);
-		$("launch").onclick = async () => {
-			if (busy) return;
-			busy = true;
-			$("launch").disabled = true;
-			lastDetail = "";
-			$("detail").textContent = "正在提交运行…";
-			try {
-				const r = await api("runs", {
-					caseId: $("case").value,
-					agentId: $("agent").value,
-					policy: override || undefined,
-				});
-				selected = r.id;
-				await refresh();
-				await details();
-				$("error").textContent = "";
-			} catch (e) {
-				alertError(e);
-			} finally {
-				busy = false;
-				if ($("launch")) $("launch").disabled = false;
-			}
+		loading = false;
+	let wizardQuery = "",
+		evidenceId,
+		evidenceSignature,
+		dialogEpoch = 0,
+		importValues,
+		importModule;
+	const attemptSelection = new Map();
+	const go = (route, selected) => navigate("/docker/" + route, selected);
+	async function loadCatalog() {
+		const value = await api("state?catalog");
+		state = {
+			...value,
+			recent: new Map(value.recent.map((r) => [r.caseId, r.status])),
+			probes: new Map(value.probes.map((p) => [p.id, p])),
 		};
-		details().catch(alertError);
+		draft.agentId ||= state.agents[0]?.id ?? "";
+		const valid = new Set(state.cases.map(({ id }) => id));
+		for (const id of selection) if (!valid.has(id)) selection.delete(id);
 	}
-	function history() {
-		if (!$("history")) return;
-		$("history").innerHTML =
-			state.runs
-				.map(
-					(r) =>
-						'<button class="item ' +
-						(r.id === selected ? "selected" : "") +
-						'" data-run="' +
-						esc(r.id) +
-						'"><div class="line"><strong>' +
-						esc(r.caseName) +
-						"</strong>" +
-						tag(r.status) +
-						"</div><small>" +
-						esc(r.agentName) +
-						" · " +
-						esc(new Date(r.createdAt).toLocaleString()) +
-						"</small></button>",
-				)
-				.join("") || '<p class="empty">暂无运行记录</p>';
-		root.querySelectorAll("[data-run]").forEach(
-			(b) =>
-				(b.onclick = () => {
-					selected = b.dataset.run;
-					details().catch(alertError);
-				}),
+	function error(message, target = "error") {
+		if (!requests.signal.aborted && $(target)) $(target).textContent = message;
+	}
+	function updateCases() {
+		$("caseRows").innerHTML = caseRows(state, filters, selection);
+		$("caseCount").textContent =
+			"共 " + visibleCases(state, filters).length + " 个案例";
+		$("selectionCount").textContent = "已选 " + selection.size + " 个案例";
+		for (const key of ["launch", "exportCases", "clearSelection"])
+			root.querySelector('[data-action="' + key + '"]').disabled =
+				!selection.size;
+	}
+	function updateBatchList() {
+		$("batchRows").innerHTML = batchRows(batches, filters);
+	}
+	function updateItems() {
+		$("batchItems").innerHTML = batchItems(batch, filters.status);
+		for (const select of $("batchItems").querySelectorAll("[data-attempt]")) {
+			const saved = attemptSelection.get(select.dataset.attempt);
+			if (Array.from(select.options).some((option) => option.value === saved))
+				select.value = saved;
+		}
+	}
+	function wizardEntries() {
+		return visibleCases(state, { query: wizardQuery, status: "", module: "" });
+	}
+	function updateWizardCases() {
+		$("wizardCases").innerHTML = wizardCases(wizardEntries(), selection);
+	}
+	function render() {
+		if (requests.signal.aborted) return;
+		switch (tab) {
+			case "cases":
+				$("page").innerHTML = caseList(state, filters);
+				updateCases();
+				break;
+			case "agents":
+				$("page").innerHTML = agentList(state);
+				break;
+			case "runs":
+				$("page").innerHTML = batchList(filters);
+				updateBatchList();
+				break;
+			case "batch":
+				$("page").innerHTML = batchDetail(batch, filters.status);
+				updateItems();
+				break;
+			case "new":
+				$("page").innerHTML = batchWizard(
+					state,
+					draft,
+					step,
+					selection,
+					checks,
+				);
+				if ($("wizardCases")) {
+					$("wizardQuery").value = wizardQuery;
+					updateWizardCases();
+				}
+		}
+	}
+	function dialog(title, content) {
+		dialogEpoch++;
+		evidenceId = null;
+		evidenceSignature = null;
+		$("dialogTitle").textContent = title;
+		$("detail").innerHTML = content;
+		error("", "dialogError");
+		if (!$("inspector").open) $("inspector").showModal();
+	}
+	$("closeInspector").onclick = () => $("inspector").close();
+	$("inspector").onclose = () => {
+		dialogEpoch++;
+		evidenceId = null;
+	};
+	function download(name, data) {
+		const url = URL.createObjectURL(
+			new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }),
+		);
+		const link = document.createElement("a");
+		link.href = url;
+		link.download = name;
+		link.click();
+		setTimeout(() => URL.revokeObjectURL(url), 1000);
+	}
+	async function runPreflight() {
+		step = 2;
+		checks = undefined;
+		preflightToken = undefined;
+		render();
+		const { checks: result, token } = await api("batches/preflight", {
+			...draft,
+			policy: draft.policy || undefined,
+			caseIds: [...selection],
+		});
+		checks = result;
+		preflightToken = token;
+		render();
+	}
+	async function refreshBatch() {
+		const next = await api("batches/" + id);
+		if (JSON.stringify(next) !== JSON.stringify(batch)) {
+			batch = next;
+			render();
+		}
+	}
+	function confirm(title, description, action) {
+		dialog(
+			title,
+			`<p>${esc(description)}</p><div class="buttons">${button("确认", action, "primary")}</div>`,
 		);
 	}
-	async function details() {
-		if (tab !== "runs") return;
-		const token = ++viewToken;
-		selected ||= state.runs[0]?.id || "";
-		history();
-		if (!selected) {
-			$("detail").innerHTML =
-				'<h2>运行详情</h2><p class="empty">开始运行后，这里会显示评测进度和结果。</p>';
+	async function mutateBatch(action, itemId) {
+		const response = await api(
+			"batches/" + id + "/" + action,
+			itemId ? { itemId } : {},
+		);
+		$("inspector").close();
+		if (batch.legacy && response.attempts?.length) {
+			go("runs/" + response.attempts[0]);
 			return;
 		}
-		const r = await api("runs/" + selected);
-		if (token !== viewToken || tab !== "runs") return;
+		await refreshBatch();
+	}
+	function formatImport(items) {
+		const labels = {
+			ready: "可导入",
+			duplicate: "重复，将跳过",
+			invalid: "无效，将跳过",
+		};
+		return (
+			'<ul class="checklist">' +
+			items
+				.map(
+					(item) =>
+						`<li>${esc(item.name || "案例 " + (item.index + 1))} · ${esc(labels[item.status])}${item.error ? " · " + esc(item.error) : ""}</li>`,
+				)
+				.join("") +
+			"</ul>"
+		);
+	}
+	async function openSnapshot(runId) {
+		const token = dialogEpoch;
+		const run = await api("runs/" + runId);
+		if (token !== dialogEpoch) return;
+		const { task, caseRevision, agentRevision, imageReference } = run.snapshot;
+		$("snapshotValue").innerHTML =
+			`<dl class="snapshot"><dt>案例</dt><dd>${esc(run.caseName)} · 修订 ${esc(caseRevision)}</dd>
+			<dt>Agent</dt><dd>${esc(run.agentName)} · ${esc(task.agent.model)} · 修订 ${esc(agentRevision)}</dd>
+			<dt>本地镜像</dt><dd><code>${esc(imageReference || task.image)}</code></dd>
+			${imageReference ? `<dt>镜像 ID</dt><dd><code>${esc(task.image)}</code></dd>` : ""}
+			<dt>评分策略</dt><dd>${esc(policy[task.policy ?? "scripts"])}</dd></dl>
+			${[
+				["任务描述", task.issue],
+				["修复测试", task.failToPass],
+				["回归测试", task.passToPass],
+				["参考答案", task.reference],
+			]
+				.map(
+					([label, value]) =>
+						`<details><summary>${label}</summary><pre>${esc(value || "—")}</pre></details>`,
+				)
+				.join("")}`;
+	}
+	async function renderEvidence() {
+		const token = dialogEpoch;
+		const r = await api("runs/" + evidenceId);
+		if (token !== dialogEpoch || !$("inspector").open) return;
 		const signature = JSON.stringify([
 			r.id,
 			r.status,
@@ -314,8 +263,8 @@ export function mountDockerPage(root, section) {
 			r.durationMs,
 			r.hasPatch,
 		]);
-		if (lastDetail === signature) return;
-		lastDetail = signature;
+		if (evidenceSignature === signature) return;
+		evidenceSignature = signature;
 		const rep = r.report || {},
 			task = r.snapshot.task,
 			active = ["queued", "running"].includes(r.status);
@@ -361,7 +310,7 @@ export function mountDockerPage(root, section) {
 			"</h2><small>" +
 			esc(r.agentName) +
 			" · " +
-			esc(task.image) +
+			esc(r.snapshot.imageReference || task.image) +
 			" · " +
 			esc(policy[task.policy || "scripts"]) +
 			" · 案例 r" +
@@ -371,9 +320,6 @@ export function mountDockerPage(root, section) {
 			"</small></div>" +
 			tag(r.status) +
 			'</div><div class="buttons">' +
-			(active
-				? '<button id="cancel">取消运行</button>'
-				: '<button id="retry">按原配置重试</button>') +
 			(r.hasPatch
 				? '<a class="button" href="/api/docker-eval/runs/' +
 					esc(r.id) +
@@ -435,22 +381,6 @@ export function mountDockerPage(root, section) {
 						: "未执行"
 					: "未配置") +
 			"</div></div>";
-		if ($("cancel")) $("cancel").onclick = () => action("cancel", r.id);
-		if ($("retry")) $("retry").onclick = () => action("retry", r.id);
-	}
-	async function action(which, id) {
-		if (busy) return;
-		busy = true;
-		try {
-			const v = await api("runs/" + id + "/" + which, {});
-			selected = v.id;
-			await refresh();
-			await details();
-		} catch (e) {
-			alertError(e);
-		} finally {
-			busy = false;
-		}
 	}
 	function field(key, title, value = "", type = "text", wide = false) {
 		const id = "f_" + key;
@@ -475,26 +405,44 @@ export function mountDockerPage(root, section) {
 			"</label>"
 		);
 	}
-	function editor(k, x) {
+	function editor(k, x, mode = "edit") {
 		kind = k;
-		editing = x;
+		editing = mode === "copy" ? null : x;
 		const v = x?.value || {},
 			f = field;
 		$("formError").textContent = "";
 		$("title").textContent =
-			(x ? "编辑" : "新增") + (k === "cases" ? "案例" : " Agent");
-		let content = f("name", "名称", v.name, "text", true);
+			(mode === "view"
+				? "查看"
+				: mode === "copy"
+					? "复制"
+					: x
+						? "编辑"
+						: "新建") + (k === "cases" ? " Docker 案例" : " Agent 配置");
+		let content = f(
+			"name",
+			"名称",
+			mode === "copy" ? v.name + "（副本）" : v.name,
+			"text",
+			true,
+		);
 		if (k === "cases") {
 			content +=
-				f("image", "本地镜像", v.image) +
+				f("module", "案例模块", v.module || filters.module || "默认模块") +
+				f("tags", "标签（逗号分隔）", v.tags?.join("，")) +
+				f("image", "本地镜像", v.image, "text", true) +
+				'<div class="wide"><div class="buttons">' +
+				button("检测镜像", "checkImage") +
+				'<span id="imageResult" role="status"></span></div></div>' +
 				f("repoPath", "容器内仓库路径", v.repoPath || "/repo") +
 				f("execPath", "Agent 执行目录", v.execPath || "/") +
 				f("policy", "最终判定", v.policy || "scripts", Object.entries(policy)) +
 				f("timeoutMs", "执行超时（毫秒）", v.timeoutMs ?? 300000, "number") +
+				'<h3 class="wide">任务材料</h3>' +
 				f("issue", "issue.md · 任务描述", v.issue, "area", true) +
-				f("reference", "reference.txt · 裁判参考", v.reference, "area", true) +
-				f("failToPass", "fail_to_pass.sh", v.failToPass, "area") +
-				f("passToPass", "pass_to_pass.sh", v.passToPass, "area") +
+				f("failToPass", "修复测试 · 失败 → 通过", v.failToPass, "area") +
+				f("passToPass", "回归测试 · 通过 → 通过", v.passToPass, "area") +
+				f("reference", "参考答案 · 供 LLM 裁判", v.reference, "area", true) +
 				f(
 					"includePaths",
 					"采集路径（每行一个，可选）",
@@ -542,6 +490,25 @@ export function mountDockerPage(root, section) {
 				);
 		}
 		$("fields").innerHTML = content;
+		const readOnly = mode === "view";
+		$("save").hidden = readOnly;
+		for (const el of $("fields").querySelectorAll("input, textarea, select")) {
+			if (el instanceof HTMLSelectElement) el.disabled = readOnly;
+			else el.readOnly = readOnly;
+		}
+		if (readOnly) {
+			$("fields").insertAdjacentHTML(
+				"beforeend",
+				'<div class="wide buttons">' +
+					button(
+						"加入批次",
+						"launchOne:" + x.id,
+						"primary",
+						!state.agents.length,
+					) +
+					"</div>",
+			);
+		}
 		if (k === "agents") {
 			const toggle = () =>
 				["runScript", "versionScript"].forEach(
@@ -557,9 +524,9 @@ export function mountDockerPage(root, section) {
 	$("dismiss").onclick = () => $("editor").close();
 	$("edit").onsubmit = async (e) => {
 		e.preventDefault();
-		if (busy) return;
+		if (busy || $("save").hidden) return;
 		busy = true;
-		const button = e.submitter;
+		const button = $("save");
 		button.disabled = true;
 		try {
 			const v = {};
@@ -567,6 +534,15 @@ export function mountDockerPage(root, section) {
 				v[el.id.slice(2)] = el.value;
 			if (kind === "cases") {
 				v.timeoutMs = Number(v.timeoutMs);
+				v.module = v.module.trim() || "默认模块";
+				v.tags = [
+					...new Set(
+						v.tags
+							.split(/[,，]/)
+							.map((tag) => tag.trim())
+							.filter(Boolean),
+					),
+				];
 				if (v.endpoint)
 					v.judge = {
 						endpoint: v.endpoint,
@@ -591,9 +567,9 @@ export function mountDockerPage(root, section) {
 				revision: editing?.revision,
 				value: { ...editing?.value, ...v, judge: v.judge },
 			});
-			await refresh();
+			await loadCatalog();
 			$("editor").close();
-			draw();
+			render();
 		} catch (err) {
 			$("formError").textContent = err.message;
 		} finally {
@@ -601,34 +577,367 @@ export function mountDockerPage(root, section) {
 			button.disabled = false;
 		}
 	};
+
+	async function handleAction(action) {
+		const separator = action.indexOf(":");
+		const key = separator < 0 ? action : action.slice(0, separator);
+		const value = separator < 0 ? "" : action.slice(separator + 1);
+		switch (key) {
+			case "new":
+				editor(tab);
+				break;
+			case "module":
+				filters.module = value;
+				render();
+				break;
+			case "clearFilters":
+				Object.assign(filters, { query: "", status: "", module: "" });
+				render();
+				break;
+			case "clearSelection":
+				selection.clear();
+				updateCases();
+				break;
+			case "edit":
+			case "copy":
+			case "case":
+				editor(
+					tab,
+					await api(tab + "/" + value),
+					key === "case" ? "view" : key,
+				);
+				break;
+			case "checkImage": {
+				const input = $("f_image").value.trim();
+				$("imageResult").textContent = "正在检查…";
+				const result = await api("images/check", { image: input });
+				$("imageResult").textContent =
+					result.status === "ready"
+						? "本地镜像可用"
+						: result.status === "image_missing"
+							? "缺少本地镜像：" + result.image
+							: result.message;
+				break;
+			}
+			case "launch":
+				go("runs/new", [...selection]);
+				break;
+			case "launchOne":
+				$("editor").close();
+				go("runs/new", [value]);
+				break;
+			case "exportCases": {
+				const records = [];
+				for (const id of selection)
+					records.push((await api("cases/" + id)).value);
+				download("docker-cases.json", records);
+				break;
+			}
+			case "import":
+				importValues = null;
+				dialog(
+					"导入 Docker 案例",
+					`<div class="form"><label class="wide">案例 JSON<input id="importFile" type="file" accept=".json,application/json"></label>
+					<label class="wide">目标模块（留空沿用文件配置）<input id="importModule" value="${esc(filters.module)}"></label></div>
+					<div class="toolbar inline">${button("预览导入", "previewImport")}</div><div id="importSummary"></div>`,
+				);
+				break;
+			case "previewImport": {
+				const file = $("importFile").files[0];
+				if (!file) throw Error("请选择案例 JSON 文件");
+				const data = JSON.parse(await file.text());
+				importValues = Array.isArray(data) ? data : data.cases;
+				importModule = $("importModule").value.trim() || undefined;
+				const result = await api("cases/import", {
+					values: importValues,
+					module: importModule,
+				});
+				$("importSummary").innerHTML =
+					formatImport(result.items) +
+					button(
+						"确认导入",
+						"confirmImport",
+						"primary",
+						!result.items.some((item) => item.status === "ready"),
+					);
+				break;
+			}
+			case "confirmImport": {
+				const result = await api("cases/import", {
+					values: importValues,
+					module: importModule,
+					commit: true,
+				});
+				await loadCatalog();
+				render();
+				dialog(
+					"导入完成",
+					`<p>已导入 ${result.imported} 个案例。</p>` +
+						formatImport(result.items),
+				);
+				break;
+			}
+			case "probe":
+				dialog(
+					"Agent 探活",
+					`<label>本地镜像<input id="probeImage" value="${esc(state.cases[0]?.value.image)}"></label>
+					<div class="toolbar inline">${button("运行探活", "runProbe:" + value, "primary")}</div><p id="probeResult" role="status"></p>`,
+				);
+				break;
+			case "runProbe": {
+				$("probeResult").textContent = "正在安装 CLI 并检查模型响应…";
+				try {
+					const result = await api("agents/probe", {
+						agentId: value,
+						image: $("probeImage").value.trim(),
+					});
+					$("probeResult").textContent =
+						"探活通过 · " + (result.version || "版本未返回");
+				} catch (error) {
+					$("probeResult").textContent = "";
+					throw error;
+				} finally {
+					await loadCatalog();
+					render();
+				}
+				break;
+			}
+			case "wizardSelect":
+				for (const { id } of wizardEntries()) selection.add(id);
+				updateWizardCases();
+				$("wizardCount").textContent = count(selection, draft);
+				break;
+			case "back":
+				step--;
+				render();
+				break;
+			case "next":
+				if (step === 0) {
+					if (!selection.size) throw Error("请选择至少一个案例");
+					step++;
+					render();
+				} else {
+					if (!draft.name.trim()) throw Error("请填写批次名称");
+					if (
+						!Number.isInteger(draft.rounds) ||
+						draft.rounds < 1 ||
+						draft.rounds > 100 ||
+						!Number.isInteger(draft.concurrency) ||
+						draft.concurrency < 1 ||
+						draft.concurrency > 4
+					)
+						throw Error("轮数须为 1–100，并发须为 1–4");
+					await runPreflight();
+				}
+				break;
+			case "preflight":
+				await runPreflight();
+				break;
+			case "submitBatch": {
+				try {
+					const result = await api("batches", {
+						...draft,
+						policy: draft.policy || undefined,
+						caseIds: [...selection],
+						token: preflightToken,
+					});
+					go("runs/" + result.id);
+				} catch (error) {
+					if (error.value?.checks) {
+						checks = error.value.checks;
+						render();
+						root.querySelector('[data-action="submitBatch"]').disabled = true;
+					}
+					throw error;
+				}
+				break;
+			}
+			case "snapshot": {
+				const unique = new Map();
+				for (const item of batch.items)
+					if (item.round == null || item.round === 1)
+						unique.set(item.id, item.caseName);
+				dialog(
+					"配置快照",
+					`<p>${batch.rounds} 轮 · 并发 ${batch.concurrency}</p>
+					<label>案例<select id="snapshotCase">${opts([...unique], "")}</select></label><div id="snapshotValue"></div>`,
+				);
+				if ($("snapshotCase").value)
+					await openSnapshot($("snapshotCase").value);
+				break;
+			}
+			case "evidence":
+				dialog("执行明细", '<p class="empty">正在加载执行明细…</p>');
+				evidenceId = attemptSelection.get(value) || value;
+				await renderEvidence();
+				break;
+			case "retryBatch":
+				confirm(
+					"重试失败项",
+					"按原配置快照重试失败、错误、中断或无法判定的执行项。",
+					"confirmRetry",
+				);
+				break;
+			case "retryItem":
+				confirm(
+					"重试执行项",
+					"按原配置重试该执行项，保留已有尝试记录。",
+					"confirmRetry:" + value,
+				);
+				break;
+			case "cancelBatch":
+				confirm(
+					"取消批次",
+					"取消排队和运行中的执行项，保留已完成的结果。",
+					"confirmCancel",
+				);
+				break;
+			case "confirmRetry":
+				await mutateBatch("retry", value);
+				break;
+			case "confirmCancel":
+				await mutateBatch("cancel");
+				break;
+		}
+	}
+	const editTargets = new Set(["checkImage"]);
+	const wizardTargets = new Set(["next", "preflight", "submitBatch"]);
+	root.addEventListener(
+		"click",
+		async (event) => {
+			const button = event.target.closest("[data-action]");
+			if (!button || busy) return;
+			const action = button.dataset.action;
+			const key = action.split(":")[0];
+			const target = editTargets.has(key)
+				? "formError"
+				: $("inspector").open
+					? "dialogError"
+					: wizardTargets.has(key)
+						? "wizardError"
+						: "error";
+			error("", target);
+			busy = true;
+			button.disabled = true;
+			try {
+				await handleAction(action);
+			} catch (failure) {
+				if ($(target)) error(failure.message, target);
+				if (key === "checkImage") $("imageResult").textContent = "";
+				if ((key === "next" || key === "preflight") && step === 2 && !checks)
+					$("preflight").textContent = "预检未完成，请重新预检。";
+			} finally {
+				busy = false;
+				if (!["clearFilters", "clearSelection", "module"].includes(key))
+					button.disabled = false;
+			}
+		},
+		{ signal: requests.signal },
+	);
+	root.addEventListener(
+		"input",
+		({ target }) => {
+			if (target.id === "caseQuery") {
+				filters.query = target.value;
+				updateCases();
+			}
+			if (target.id === "batchQuery") {
+				filters.query = target.value;
+				updateBatchList();
+			}
+			if (target.id === "wizardQuery") {
+				wizardQuery = target.value;
+				updateWizardCases();
+			}
+			if (target.dataset.draft) {
+				draft[target.dataset.draft] =
+					target.type === "number" ? Number(target.value) : target.value;
+				$("wizardCount").textContent = count(selection, draft);
+				error("", "wizardError");
+			}
+		},
+		{ signal: requests.signal },
+	);
+	root.addEventListener(
+		"change",
+		({ target }) => {
+			if (target.id === "caseStatus") {
+				filters.status = target.value;
+				updateCases();
+			}
+			if (target.id === "batchStatus") {
+				filters.status = target.value;
+				updateBatchList();
+			}
+			if (target.id === "itemStatus") {
+				filters.status = target.value;
+				updateItems();
+			}
+			if (target.id === "snapshotCase")
+				openSnapshot(target.value).catch((e) =>
+					error(e.message, "dialogError"),
+				);
+			if (target.dataset.attempt)
+				attemptSelection.set(target.dataset.attempt, target.value);
+			if (["importModule", "importFile"].includes(target.id))
+				$("importSummary").replaceChildren();
+			if (target.id === "allCases") {
+				for (const { id } of visibleCases(state, filters))
+					target.checked ? selection.add(id) : selection.delete(id);
+				updateCases();
+			}
+			if (target.dataset.case) {
+				const id = target.dataset.case;
+				target.checked ? selection.add(id) : selection.delete(id);
+				if (tab === "cases") updateCases();
+				else {
+					$("wizardCount").textContent = count(selection, draft);
+					error("", "wizardError");
+				}
+			}
+		},
+		{ signal: requests.signal },
+	);
+	async function initialize() {
+		if (tab === "batch") {
+			await refreshBatch();
+			return;
+		}
+		if (tab === "runs") batches = await api("batches");
+		else await loadCatalog();
+		render();
+	}
+	initialize().catch((failure) => {
+		error(failure.message);
+		if (!requests.signal.aborted)
+			$("page").innerHTML = '<p class="empty">加载失败，请刷新页面重试。</p>';
+	});
 	const timer = setInterval(async () => {
-		if (loading || busy || tab !== "runs" || $("editor").open) return;
+		if (
+			loading ||
+			busy ||
+			requests.signal.aborted ||
+			!$("page").children.length
+		)
+			return;
+		if (tab !== "runs" && tab !== "batch") return;
 		loading = true;
 		try {
-			if (!$("detail")) {
-				const previousCases = state.cases.length,
-					previousAgents = state.agents.length;
-				await refresh();
-				if (
-					state.runs.length ||
-					state.cases.length !== previousCases ||
-					state.agents.length !== previousAgents
-				)
-					draw();
-			} else {
-				state.runs = await api("runs");
-				await details();
+			if (tab === "runs" && $("batchRows")) {
+				batches = await api("batches");
+				updateBatchList();
+			} else if (tab === "batch" && (isActive(batch?.status) || evidenceId)) {
+				await refreshBatch();
+				if (evidenceId) await renderEvidence();
 			}
-		} catch (e) {
-			alertError(e);
+		} catch (failure) {
+			error(failure.message);
 		} finally {
 			loading = false;
 		}
 	}, 1800);
-	refresh().then(draw).catch(alertError);
-
 	return () => {
 		clearInterval(timer);
-		++viewToken;
+		requests.abort();
 	};
 }

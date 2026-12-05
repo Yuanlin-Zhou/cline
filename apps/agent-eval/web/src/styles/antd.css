@@ -54,6 +54,7 @@ body {
 }
 .eval-shell > .AppMain {
 	width: 100%;
+	min-width: 0;
 	flex: 1;
 	box-sizing: border-box;
 }

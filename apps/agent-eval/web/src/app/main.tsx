@@ -60,10 +60,9 @@ const Scorers = lazy(() =>
 );
 const DockerPage = lazy(() => import("../features/docker/page"));
 const dockerTabs = {
-	runs: "运行",
-	cases: "案例",
+	cases: "评测案例",
+	runs: "评测批次",
 	agents: "Agent 配置",
-	compare: "结果对比",
 };
 const destinations = [
 	{ key: "cases", label: "案例集", icon: <FolderOpenOutlined /> },
@@ -91,7 +90,8 @@ function Layout() {
 		}
 	}
 	const route = useLocation();
-	const active = route.pathname.startsWith("/docker/")
+	const dockerRoute = route.pathname.split("/")[2];
+	const active = /^\/docker(?:\/|$)/.test(route.pathname)
 		? "docker"
 		: route.pathname.startsWith("/scorers")
 			? "scorers"
@@ -127,13 +127,32 @@ function Layout() {
 						<Menu
 							mode="inline"
 							inlineCollapsed={collapsed}
-							selectedKeys={[active]}
-							items={destinations.map(({ key, label, icon }) => ({
-								key,
-								icon,
-								title: label,
-								label: <NavLink to={`/${key}`}>{label}</NavLink>,
-							}))}
+							selectedKeys={[
+								active === "docker" ? "docker-" + dockerRoute : active,
+							]}
+							defaultOpenKeys={active === "docker" ? ["docker"] : []}
+							items={destinations.map(({ key, label, icon }) =>
+								key === "docker"
+									? {
+											key,
+											icon,
+											label,
+											children: Object.entries(dockerTabs).map(
+												([section, name]) => ({
+													key: "docker-" + section,
+													label: (
+														<NavLink to={`/docker/${section}`}>{name}</NavLink>
+													),
+												}),
+											),
+										}
+									: {
+											key,
+											icon,
+											title: label,
+											label: <NavLink to={`/${key}`}>{label}</NavLink>,
+										},
+							)}
 						/>
 					</nav>
 					<AntButton
@@ -188,25 +207,23 @@ const router = createHashRouter([
 			{ path: "import", element: <Imports /> },
 			{
 				path: "docker",
-				element: (
-					<section className="DockerWorkspace">
-						<h1>Docker 评测</h1>
-						<nav aria-label="Docker 评测子导航">
-							{Object.entries(dockerTabs).map(([key, label]) => (
-								<NavLink key={key} to={key}>
-									{label}
-								</NavLink>
-							))}
-						</nav>
-						<Outlet />
-					</section>
-				),
 				children: [
-					{ index: true, element: <Navigate replace to="runs" /> },
-					...Object.keys(dockerTabs).map((section) => ({
-						path: section,
-						element: <DockerPage key={section} section={section} />,
-					})),
+					{ index: true, element: <Navigate replace to="cases" /> },
+					{
+						path: "cases",
+						element: <DockerPage key="cases" section="cases" />,
+					},
+					{
+						path: "agents",
+						element: <DockerPage key="agents" section="agents" />,
+					},
+					{ path: "runs", element: <DockerPage key="runs" section="runs" /> },
+					{ path: "runs/new", element: <DockerPage key="new" section="new" /> },
+					{
+						path: "runs/:id",
+						element: <DockerPage key="batch" section="batch" />,
+					},
+					{ path: "compare", element: <Navigate replace to="/docker/runs" /> },
 				],
 			},
 			{ path: "runs", element: <Runs /> },

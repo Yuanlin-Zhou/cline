@@ -1,2 +1,17 @@
-<main><div id="error" class="errorbox" role="alert"></div><div id="page"></div></main>
-<dialog id="editor"><form id="edit"><h2 id="title"></h2><div id="fields" class="form"></div><div id="formError" class="errorbox" role="alert"></div><footer><button type="button" id="dismiss">取消</button><button class="primary">保存</button></footer></form></dialog>
+<div id="error" class="errorbox" role="alert"></div>
+<div id="page"><p class="empty">正在加载…</p></div>
+<dialog class="drawer" id="editor" aria-labelledby="title">
+	<form id="edit">
+		<div class="line drawer-heading"><h2 id="title"></h2><button type="button" id="dismiss">关闭</button></div>
+		<div id="fields" class="form"></div>
+		<div id="formError" class="errorbox" role="alert"></div>
+		<footer>
+			<button class="primary" id="save">保存</button>
+		</footer>
+	</form>
+</dialog>
+<dialog class="drawer" id="inspector" aria-labelledby="dialogTitle">
+	<div class="line"><h2 id="dialogTitle"></h2><button id="closeInspector">关闭</button></div>
+	<div id="detail"></div>
+	<div id="dialogError" class="errorbox" role="alert"></div>
+</dialog>

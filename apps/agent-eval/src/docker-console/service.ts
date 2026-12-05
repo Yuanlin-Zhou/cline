@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
 	existsSync,
 	mkdirSync,
@@ -22,14 +22,22 @@ import {
 	type CaseConfig,
 	type Kind,
 } from "./catalog.js";
-type Row = {
-	id: string;
-	caseName: string;
-	agentName: string;
-	createdAt: string;
-	status: string;
-	durationMs: number | null;
-};
+import {
+	batchStore,
+	maxConcurrency,
+	type RunRow,
+	type RunSnapshot,
+} from "./batches.js";
+import { checkLocalImage } from "../infrastructure/docker/local-image.js";
+import {
+	validateDockerTask,
+	probeDockerAgent,
+} from "../infrastructure/docker/task.js";
+
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const policyValues = ["scripts", "llm", "all", "any"];
+const moduleOf = (value: { module?: unknown }) =>
+	String(value.module || "默认模块");
 
 function saveArtifact(target: string, data: string | Buffer) {
 	const temporary = target + ".tmp";
@@ -38,6 +46,8 @@ function saveArtifact(target: string, data: string | Buffer) {
 }
 
 function validate(kind: Kind, v: Record<string, unknown>) {
+	if (!v || typeof v !== "object" || Array.isArray(v))
+		throw Error("配置须为对象");
 	const required =
 		kind === "cases"
 			? [
@@ -56,7 +66,12 @@ function validate(kind: Kind, v: Record<string, unknown>) {
 	if (kind === "agents") {
 		if (!["opencode", "command"].includes(String(v.adapter ?? "opencode")))
 			throw Error("未知 Agent 类型");
-		if (v.adapter === "command" && (!v.runScript || !v.versionScript))
+		if (
+			v.adapter === "command" &&
+			![v.runScript, v.versionScript].every(
+				(script) => typeof script === "string" && script.trim(),
+			)
+		)
 			throw Error("请填写版本检查和执行脚本");
 		if (
 			v.env !== undefined &&
@@ -68,13 +83,26 @@ function validate(kind: Kind, v: Record<string, unknown>) {
 			throw Error("凭据须使用环境变量名");
 	} else {
 		if (
+			v.module !== undefined &&
+			(typeof v.module !== "string" || !v.module.trim())
+		)
+			throw Error("模块名称不能为空");
+		for (const key of ["tags", "includePaths", "excludePaths"]) {
+			const values = v[key];
+			if (
+				values !== undefined &&
+				(!Array.isArray(values) ||
+					!values.every((entry) => typeof entry === "string" && entry.trim()))
+			) {
+				throw Error(key + " 必须为非空字符串列表");
+			}
+		}
+		if (
 			!path.posix.isAbsolute(String(v.repoPath)) ||
 			!path.posix.isAbsolute(String(v.execPath ?? "/"))
 		)
 			throw Error("容器路径必须为绝对路径");
-		if (
-			!["scripts", "llm", "all", "any"].includes(String(v.policy ?? "scripts"))
-		)
+		if (!policyValues.includes(String(v.policy ?? "scripts")))
 			throw Error("未知评分策略");
 		if (v.policy && v.policy !== "scripts" && !v.judge)
 			throw Error("该策略需要裁判配置");
@@ -99,13 +127,21 @@ export async function createDockerConsole(
 		throw e;
 	}
 	const repo = records;
+	const batches = batchStore(sql);
+	const setStage = sql.query("UPDATE runs SET stage=? WHERE id=?");
+	sql.exec(
+		"CREATE TABLE IF NOT EXISTS agent_probes (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, status TEXT NOT NULL, checkedAt TEXT NOT NULL)",
+	);
+	const saveProbe = sql.query(
+		"INSERT OR REPLACE INTO agent_probes VALUES (?,?,?,?)",
+	);
 	const dir = (id: string) => path.join(root, "runs", id);
 	const rows = () =>
 		sql
 			.query(
 				"SELECT id,caseName,agentName,createdAt,status,durationMs FROM runs ORDER BY rowid DESC",
 			)
-			.all() as Row[];
+			.all() as RunRow[];
 	const setStatus = (id: string, status: string, ms: number) => {
 		sql.run("UPDATE runs SET status=?,durationMs=? WHERE id=?", [
 			status,
@@ -145,75 +181,226 @@ export async function createDockerConsole(
 		}
 	}
 	sql.run("UPDATE runs SET status='interrupted' WHERE status='running'");
-	let current: { id: string; controller: AbortController } | undefined;
-	let draining: Promise<void> | undefined;
+	const running = new Map<
+		string,
+		{ controller: AbortController; job: Promise<void> }
+	>();
+	const probes = new Map<
+		string,
+		{ controller: AbortController; job: Promise<unknown> }
+	>();
 	let closing = false;
-	async function drain() {
-		while (!closing) {
-			const pending = sql
-				.query(
-					"SELECT id,snapshot FROM runs WHERE status='queued' ORDER BY rowid LIMIT 1",
-				)
-				.get() as { id: string; snapshot: string } | null;
-			if (!pending) break;
-			const { id } = pending,
-				start = Date.now(),
-				controller = new AbortController();
-			current = { id, controller };
-			setStatus(id, "running", 0);
+	async function run(
+		pending: RunRow & { snapshot: string },
+		controller: AbortController,
+	) {
+		const { id } = pending;
+		const start = Date.now();
+		setStatus(id, "running", 0);
+		try {
+			mkdirSync(dir(id), { recursive: true });
+			const { task } = JSON.parse(pending.snapshot) as RunSnapshot;
+			const { patch, ...report } = await runDockerTask(
+				task,
+				(event) => {
+					if (event.status === "started" && !event.stage.endsWith("cleanup"))
+						setStage.run(event.stage, id);
+					const line = JSON.stringify({ ...event, id });
+					console.error("[agent-eval] " + line);
+					appendFileSync(path.join(dir(id), "events.jsonl"), line + "\n");
+				},
+				controller.signal,
+				async (patch) =>
+					saveArtifact(path.join(dir(id), "solution.patch"), patch),
+				id,
+			);
+			saveArtifact(path.join(dir(id), "report.json"), JSON.stringify(report));
+			setStatus(
+				id,
+				controller.signal.aborted
+					? closing
+						? "interrupted"
+						: "cancelled"
+					: report.status,
+				Date.now() - start,
+			);
+		} catch (error) {
+			const status =
+				controller.signal.aborted && !closing
+					? "cancelled"
+					: closing
+						? "interrupted"
+						: "error";
 			try {
-				const { task } = JSON.parse(pending.snapshot);
-				const { patch, ...report } = await runDockerTask(
-					task,
-					(event) => {
-						const line = JSON.stringify({ ...event, id });
-						console.error("[agent-eval] " + line);
-						appendFileSync(path.join(dir(id), "events.jsonl"), line + "\n");
-					},
-					controller.signal,
-					async (patch) => {
-						saveArtifact(path.join(dir(id), "solution.patch"), patch);
-					},
-					id,
+				saveArtifact(
+					path.join(dir(id), "report.json"),
+					JSON.stringify({
+						status,
+						error: error instanceof Error ? error.message : String(error),
+					}),
 				);
-				saveArtifact(path.join(dir(id), "report.json"), JSON.stringify(report));
-				setStatus(
-					id,
-					controller.signal.aborted ? "cancelled" : report.status,
-					Date.now() - start,
-				);
-			} catch (error) {
-				const status = controller.signal.aborted ? "cancelled" : "error";
-				try {
-					saveArtifact(
-						path.join(dir(id), "report.json"),
-						JSON.stringify({
-							status,
-							error: error instanceof Error ? error.message : String(error),
-						}),
-					);
-				} finally {
-					setStatus(id, status, Date.now() - start);
-				}
 			} finally {
-				current = undefined;
+				setStatus(id, status, Date.now() - start);
 			}
 		}
 	}
 	function kick() {
-		if (!closing && !draining)
-			draining = drain()
-				.catch((e) => console.error("Docker queue", e))
+		while (!closing && running.size + probes.size < maxConcurrency) {
+			const pending = batches.pending();
+			if (!pending) return;
+			const controller = new AbortController();
+			const job = run(pending, controller)
+				.catch((error) => console.error("Docker queue", error))
 				.finally(() => {
-					draining = undefined;
-					if (
-						!closing &&
-						sql.query("SELECT 1 FROM runs WHERE status='queued'").get()
-					)
-						kick();
+					running.delete(pending.id);
+					kick();
 				});
+			running.set(pending.id, { controller, job });
+		}
 	}
+	function cancel(id: string) {
+		const active = running.get(id);
+		if (active) active.controller.abort();
+		else
+			sql.run(
+				"UPDATE runs SET status='cancelled',durationMs=0 WHERE id=? AND status='queued'",
+				[id],
+			);
+	}
+	function retry(row: RunRow & { snapshot: string }) {
+		const id = randomUUID();
+		batches.insertRun.run(
+			id,
+			row.caseName,
+			row.agentName,
+			new Date().toISOString(),
+			row.snapshot,
+			row.batchId,
+			row.itemId,
+			row.round,
+			row.attempt == null ? null : row.attempt + 1,
+		);
+		return id;
+	}
+	const runRow = sql.query<RunRow & { snapshot: string }, [string]>(
+		"SELECT * FROM runs WHERE id=?",
+	);
 	kick();
+
+	async function prepareBatch(data: {
+		caseIds: string[];
+		agentId: string;
+		name: string;
+		note?: string;
+		rounds: number;
+		concurrency: number;
+		policy?: DockerTask["policy"];
+	}) {
+		const { caseIds, agentId, name, note, rounds, concurrency, policy } = data;
+		if (
+			!Array.isArray(caseIds) ||
+			!caseIds.length ||
+			!caseIds.every((id) => typeof id === "string" && uuid.test(id)) ||
+			new Set(caseIds).size !== caseIds.length ||
+			typeof agentId !== "string" ||
+			!uuid.test(agentId)
+		) {
+			throw Error("请选择已有且不重复的案例和 Agent");
+		}
+		if (
+			typeof name !== "string" ||
+			!name.trim() ||
+			(note !== undefined && typeof note !== "string")
+		)
+			throw Error("请填写批次名称，备注须为文本");
+		if (
+			!Number.isInteger(rounds) ||
+			rounds < 1 ||
+			rounds > 100 ||
+			!Number.isInteger(concurrency) ||
+			concurrency < 1 ||
+			concurrency > maxConcurrency
+		)
+			throw Error("轮数须为 1–100，并发须为 1–" + maxConcurrency);
+		if (policy !== undefined && !policyValues.includes(policy))
+			throw Error("未知评分策略");
+		const agent = await repo.get("agents", agentId);
+		if (!agent) throw Error("Agent 配置已不存在，请重新选择");
+		const images = new Map<
+			string,
+			Awaited<ReturnType<typeof checkLocalImage>>
+		>();
+		const checks: {
+			caseId: string;
+			caseName: string;
+			image?: string;
+			imageId?: string;
+			error?: string;
+		}[] = [];
+		const cases: { caseName: string; snapshot: RunSnapshot }[] = [];
+		for (const caseId of caseIds) {
+			const entry = await repo.get("cases", caseId);
+			const caseName = entry?.value.name ?? "案例已不存在";
+			const check: (typeof checks)[number] = { caseId, caseName };
+			checks.push(check);
+			try {
+				if (!entry) throw Error("案例已不存在，请重新选择");
+				const config = entry.value as CaseConfig;
+				const task: DockerTask = {
+					...config,
+					policy: policy ?? config.policy,
+					agent: agent.value as AgentConfig,
+				};
+				validateDockerTask(task);
+				if (task.judge) {
+					const endpoint = URL.parse(task.judge.endpoint);
+					if (!endpoint || !["http:", "https:"].includes(endpoint.protocol))
+						throw Error("裁判 API 地址无效");
+					if (task.judge.apiKeyEnv && !process.env[task.judge.apiKeyEnv])
+						throw Error("裁判凭据未配置");
+				}
+				check.image = config.image;
+				let image = images.get(config.image);
+				if (!image) {
+					image = await checkLocalImage(config.image);
+					images.set(config.image, image);
+				}
+				if (image.status !== "ready") {
+					throw Error(
+						image.status === "image_missing"
+							? "缺少本地镜像：" + image.image
+							: image.message,
+					);
+				}
+				check.imageId = image.imageId;
+				cases.push({
+					caseName,
+					snapshot: {
+						caseId,
+						agentId,
+						caseRevision: entry.revision,
+						agentRevision: agent.revision,
+						imageReference: task.image,
+						task: { ...task, image: image.imageId },
+					},
+				});
+			} catch (error) {
+				check.error = error instanceof Error ? error.message : String(error);
+			}
+		}
+		return {
+			checks,
+			cases,
+			configuration: {
+				name: name.trim(),
+				note: note?.trim() ?? "",
+				agentName: agent.value.name,
+				rounds,
+				concurrency,
+				policy: policy ?? null,
+			},
+		};
+	}
 	async function handle(request: Request) {
 		const url = new URL(request.url),
 			route = url.pathname.replace(/^\/(?:api\/)?docker-eval/, "");
@@ -230,6 +417,193 @@ export async function createDockerConsole(
 		)
 			return new Response(null, { status: 415 });
 		try {
+			if (request.method === "POST" && route === "/images/check") {
+				const { image } = await request.json();
+				if (typeof image !== "string") throw Error("请输入镜像引用");
+				return Response.json(await checkLocalImage(image));
+			}
+			if (request.method === "POST" && route === "/agents/probe") {
+				const { agentId, image } = await request.json();
+				if (
+					typeof agentId !== "string" ||
+					!uuid.test(agentId) ||
+					typeof image !== "string"
+				)
+					throw Error("请选择 Agent 和本地镜像");
+				const entry = await repo.get("agents", agentId);
+				if (!entry) throw Error("Agent 配置已不存在");
+				if (probes.has(agentId) || running.size + probes.size >= maxConcurrency)
+					return Response.json(
+						{ error: "执行器正忙，请稍后再试" },
+						{ status: 409 },
+					);
+				const controller = new AbortController();
+				const job = probeDockerAgent(
+					image,
+					entry.value as AgentConfig,
+					controller.signal,
+				);
+				probes.set(agentId, { controller, job });
+				try {
+					const result = await job;
+					saveProbe.run(
+						agentId,
+						entry.revision,
+						"passed",
+						new Date().toISOString(),
+					);
+					return Response.json(result);
+				} catch (error) {
+					saveProbe.run(
+						agentId,
+						entry.revision,
+						"error",
+						new Date().toISOString(),
+					);
+					throw error;
+				} finally {
+					probes.delete(agentId);
+					kick();
+				}
+			}
+			if (request.method === "POST" && route === "/cases/import") {
+				const { values, commit, module } = await request.json();
+				if (!Array.isArray(values) || !values.length)
+					throw Error("请选择包含案例列表的 JSON 文件");
+				if (
+					module !== undefined &&
+					(typeof module !== "string" || !module.trim())
+				)
+					throw Error("目标模块名称不能为空");
+				const key = (value: { name: unknown; module?: unknown }) =>
+					JSON.stringify([moduleOf(value).trim(), String(value.name).trim()]);
+				const existing = new Set(
+					(await repo.list("cases")).map(({ value }) =>
+						key(value as { name: unknown; module?: unknown }),
+					),
+				);
+				const entries: { id: string; revision: number; value: CaseConfig }[] =
+					[];
+				const items = values.map(
+					(raw: Record<string, unknown>, index: number) => {
+						try {
+							validate("cases", raw);
+							const value = (
+								module ? { ...raw, module: module.trim() } : raw
+							) as CaseConfig;
+							const id = key(value);
+							if (existing.has(id))
+								return { index, name: value.name, status: "duplicate" };
+							existing.add(id);
+							entries.push({ id: randomUUID(), revision: 1, value });
+							return { index, name: value.name, status: "ready" };
+						} catch (error) {
+							return {
+								index,
+								status: "invalid",
+								error: error instanceof Error ? error.message : String(error),
+							};
+						}
+					},
+				);
+				if (commit === true) await repo.insertCases(entries);
+				return Response.json({
+					items,
+					imported: commit === true ? entries.length : 0,
+				});
+			}
+			if (route === "/batches" && request.method === "GET")
+				return Response.json(batches.list());
+			if (
+				request.method === "POST" &&
+				["/batches", "/batches/preflight"].includes(route)
+			) {
+				const data = await request.json();
+				const id = data.id;
+				if (route === "/batches") {
+					if (typeof id !== "string" || !uuid.test(id))
+						throw Error("缺少有效的批次提交编号");
+					if (batches.has(id)) return Response.json({ id }, { status: 202 });
+				}
+				const prepared = await prepareBatch(data);
+				const token = createHash("sha256")
+					.update(
+						JSON.stringify([
+							prepared.configuration,
+							prepared.cases.map(({ snapshot }) => [
+								snapshot.caseId,
+								snapshot.caseRevision,
+								snapshot.agentId,
+								snapshot.agentRevision,
+								snapshot.task.image,
+							]),
+						]),
+					)
+					.digest("hex");
+				if (route === "/batches/preflight")
+					return Response.json({ checks: prepared.checks, token });
+				if (!prepared.checks.every((check) => !check.error))
+					return Response.json(
+						{
+							error: "批次预检未通过，请重新检查案例配置和镜像",
+							checks: prepared.checks,
+						},
+						{ status: 409 },
+					);
+				if (data.token !== token)
+					return Response.json(
+						{ error: "配置或镜像已改变，请重新预检", checks: prepared.checks },
+						{ status: 409 },
+					);
+				if (closing)
+					return Response.json({ error: "评测服务正在关闭" }, { status: 503 });
+				batches.create(
+					{
+						id,
+						...prepared.configuration,
+						createdAt: new Date().toISOString(),
+					},
+					prepared.cases,
+				);
+				kick();
+				return Response.json({ id }, { status: 202 });
+			}
+			const batchMatch =
+				/^\/batches\/([a-f0-9-]{36})(?:\/(retry|cancel|export))?$/.exec(route);
+			if (batchMatch) {
+				const [, id, action] = batchMatch;
+				const batch = batches.detail(id);
+				if (!batch) return new Response(null, { status: 404 });
+				if (request.method === "GET") {
+					if (action === "export")
+						return Response.json(batch, {
+							headers: {
+								"Content-Disposition":
+									'attachment; filename="docker-batch-' + id + '.json"',
+							},
+						});
+					if (!action) return Response.json(batch);
+				}
+				if (request.method === "POST" && action === "cancel") {
+					for (const item of batch.items) cancel(item.id);
+					return Response.json({ id });
+				}
+				if (request.method === "POST" && action === "retry") {
+					const { itemId } = await request.json();
+					const items = batch.items.filter(
+						(item) =>
+							(!itemId || item.itemId === itemId || item.id === itemId) &&
+							["failed", "error", "interrupted", "inconclusive"].includes(
+								item.status,
+							),
+					);
+					const attempts = sql.transaction(() =>
+						items.map((item) => retry(runRow.get(item.id)!)),
+					)();
+					kick();
+					return Response.json({ attempts }, { status: 202 });
+				}
+			}
 			const entry = /^\/(cases|agents)\/([a-f0-9-]{36})$/.exec(route);
 			if (request.method === "GET" && entry) {
 				const record = await repo.get(entry[1] as Kind, entry[2]);
@@ -242,8 +616,16 @@ export async function createDockerConsole(
 			if (request.method === "GET" && route === "/state")
 				return Response.json({
 					cases: await repo.list("cases"),
+					recent: sql
+						.query(`SELECT caseId,status FROM (
+						SELECT json_extract(snapshot,'$.caseId') AS caseId,status,
+						row_number() OVER (PARTITION BY json_extract(snapshot,'$.caseId') ORDER BY rowid DESC) AS position
+						FROM runs
+					) WHERE position=1`)
+						.all(),
 					agents: await repo.list("agents"),
-					runs: rows(),
+					probes: sql.query("SELECT * FROM agent_probes").all(),
+					runs: url.searchParams.has("catalog") ? [] : rows(),
 					storage: mode,
 				});
 			if (
@@ -273,8 +655,7 @@ export async function createDockerConsole(
 				};
 				validate("cases", task as unknown as Record<string, unknown>);
 				const id = randomUUID();
-				mkdirSync(dir(id), { recursive: true });
-				sql.run("INSERT INTO runs VALUES(?,?,?,?, 'queued',NULL,?)", [
+				batches.insertRun.run(
 					id,
 					c.value.name,
 					a.value.name,
@@ -286,67 +667,33 @@ export async function createDockerConsole(
 						agentRevision: a.revision,
 						task,
 					}),
-				]);
+					null,
+					null,
+					null,
+					null,
+				);
 				kick();
 				return Response.json({ id }, { status: 202 });
-			}
-			const compare = /^\/compare\/([a-f0-9-]{36})$/.exec(route);
-			if (request.method === "GET" && compare) {
-				const results = sql
-					.query(
-						"SELECT id,agentName,createdAt,status,snapshot FROM runs WHERE json_extract(snapshot,'$.caseId')=? ORDER BY rowid DESC",
-					)
-					.all(compare[1]) as {
-					id: string;
-					agentName: string;
-					createdAt: string;
-					status: string;
-					snapshot: string;
-				}[];
-				return Response.json(
-					results.map(({ snapshot, ...r }) => {
-						const file = path.join(dir(r.id), "report.json"),
-							report = existsSync(file)
-								? JSON.parse(readFileSync(file, "utf8"))
-								: {};
-						return {
-							...r,
-							model: JSON.parse(snapshot).task.agent.model,
-							steps: report.result?.steps,
-							input: report.result?.usage?.input,
-							output: report.result?.usage?.output,
-							durationMs: report.durationMs,
-							scripts: report.scriptPassed,
-							score: report.judge?.score,
-						};
-					}),
-				);
 			}
 			const match = /^\/runs\/([a-f0-9-]{36})(?:\/(patch|cancel|retry))?$/.exec(
 				route,
 			);
 			if (match) {
 				const [, id, action] = match;
-				const row = sql.query("SELECT * FROM runs WHERE id=?").get(id) as
-					| (Row & { snapshot: string })
-					| null;
+				const row = runRow.get(id);
 				if (!row) return new Response(null, { status: 404 });
 				if (action === "retry" && request.method === "POST") {
-					const next = randomUUID();
-					mkdirSync(dir(next), { recursive: true });
-					sql.run("INSERT INTO runs VALUES(?,?,?,?, 'queued',NULL,?)", [
-						next,
-						row.caseName,
-						row.agentName,
-						new Date().toISOString(),
-						row.snapshot,
-					]);
+					if (row.batchId)
+						return Response.json(
+							{ error: "请从批次详情重试执行项" },
+							{ status: 409 },
+						);
+					const next = retry(row);
 					kick();
 					return Response.json({ id: next }, { status: 202 });
 				}
 				if (action === "cancel" && request.method === "POST") {
-					if (current?.id === id) current.controller.abort();
-					else if (row.status === "queued") setStatus(id, "cancelled", 0);
+					cancel(id);
 					return Response.json({ id });
 				}
 				if (request.method === "GET") {
@@ -392,8 +739,11 @@ export async function createDockerConsole(
 		handle,
 		close: async () => {
 			closing = true;
-			current?.controller.abort();
-			await draining;
+			for (const active of [...running.values(), ...probes.values()])
+				active.controller.abort();
+			await Promise.allSettled(
+				[...running.values(), ...probes.values()].map(({ job }) => job),
+			);
 			await repo.close();
 			sql.close();
 			release();
