@@ -1,8 +1,4 @@
-import { buildClineSystemPrompt } from "@cline/shared";
-import {
-	buildWorkspaceMetadata,
-	readCompactionStrategyGlobally,
-} from "@cline/core";
+import { clinePackage } from "./cline-packages.js";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import type {
@@ -33,7 +29,7 @@ export function resolveFullTaskRuntime(
 			strategy:
 				c?.compaction?.strategy ??
 				d?.compaction?.strategy ??
-				readCompactionStrategyGlobally(),
+				clinePackage("@cline/core").readCompactionStrategyGlobally(),
 		},
 	};
 }
@@ -49,11 +45,12 @@ export async function resolveFullTaskPrompt(
 		explicit ??
 		(profile.promptPreset === "legacy-eval"
 			? LEGACY_PROMPT
-			: buildClineSystemPrompt({
+			: clinePackage("@cline/shared").buildClineSystemPrompt({
 					ide: "Terminal Shell",
 					workspaceRoot: cwd,
 					workspaceName: path.basename(cwd),
-					metadata: await buildWorkspaceMetadata(cwd),
+					metadata:
+						await clinePackage("@cline/core").buildWorkspaceMetadata(cwd),
 					mode: "act",
 					providerId,
 					platform: process.platform,

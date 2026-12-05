@@ -141,7 +141,12 @@ export async function createEvalServer(
 				try {
 					const route = url.pathname;
 					const method = request.method;
-					if (route === "/docker-eval" || route.startsWith("/docker-eval/")) {
+					if (route === "/docker-eval" || route === "/docker-eval/")
+						return Response.redirect(new URL("/#/docker/runs", url.origin));
+					if (
+						route.startsWith("/api/docker-eval/") ||
+						route.startsWith("/docker-eval/")
+					) {
 						dockerConsole ??= import("../docker-console/service.js")
 							.then(({ createDockerConsole }) =>
 								createDockerConsole(path.join(directory, "docker"), storage),

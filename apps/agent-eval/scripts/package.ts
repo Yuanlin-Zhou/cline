@@ -7,6 +7,7 @@ const repoRoot = path.resolve(projectRoot, "../..");
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const releaseRoot = path.join(projectRoot, "release", stamp);
 const packageRoot = path.join(releaseRoot, "package");
+const withCline = process.argv.includes("--with-cline");
 const vendor = path.join(packageRoot, "vendor");
 
 async function pack(cwd: string, destination: string): Promise<void> {
@@ -25,11 +26,24 @@ async function pack(cwd: string, destination: string): Promise<void> {
 	if ((await result.exited) !== 0) throw new Error(`Packing failed: ${cwd}`);
 }
 
-await stat(path.join(projectRoot, "dist/cli/index.js"));
-await mkdir(vendor, { recursive: true });
-await cp(path.join(projectRoot, "dist"), path.join(packageRoot, "dist"), {
-	recursive: true,
-});
+await mkdir(withCline ? vendor : packageRoot, { recursive: true });
+const compile = Bun.spawn(
+	[
+		process.execPath,
+		"run",
+		"tsc",
+		"--noCheck",
+		"--outDir",
+		path.join(packageRoot, "dist"),
+	],
+	{ cwd: projectRoot, stdout: "inherit", stderr: "inherit" },
+);
+if ((await compile.exited) !== 0) throw Error("Release compilation failed");
+await cp(
+	path.join(projectRoot, "dist/web"),
+	path.join(packageRoot, "dist/web"),
+	{ recursive: true },
+);
 await cp(
 	path.join(projectRoot, "examples"),
 	path.join(packageRoot, "examples"),
@@ -42,7 +56,9 @@ await cp(
 await cp(path.join(repoRoot, "LICENSE"), path.join(packageRoot, "LICENSE"));
 
 const overrides: Record<string, string> = {};
-for (const name of ["shared", "llms", "agents", "core", "sdk"]) {
+for (const name of withCline
+	? ["shared", "llms", "agents", "core", "sdk"]
+	: []) {
 	const sdkRoot = path.join(repoRoot, "sdk/packages", name);
 	const manifest = JSON.parse(
 		await readFile(path.join(sdkRoot, "package.json"), "utf8"),
@@ -78,10 +94,10 @@ await writeFile(
 				start: "bun dist/cli/index.js",
 				eval: "bun dist/cli/index.js",
 				web: "bun dist/api/server.js",
+				"docker:task": "bun dist/cli/docker-task.js",
 			},
 			dependencies: {
-				"@cline/sdk": overrides["@cline/sdk"],
-				"@cline/llms": overrides["@cline/llms"],
+				...overrides,
 				mongodb: "6.21.0",
 				diff: "8.0.4",
 			},

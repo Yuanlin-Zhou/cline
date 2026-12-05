@@ -22,11 +22,6 @@ import {
 	type CaseConfig,
 	type Kind,
 } from "./catalog.js";
-import clientScript from "./app.js" with { type: "text" };
-import stylesheet from "./styles.css" with { type: "text" };
-import html from "./console.html.txt" with { type: "text" };
-
-const prefix = "/docker-eval";
 type Row = {
 	id: string;
 	caseName: string;
@@ -221,7 +216,7 @@ export async function createDockerConsole(
 	kick();
 	async function handle(request: Request) {
 		const url = new URL(request.url),
-			route = url.pathname.slice(prefix.length);
+			route = url.pathname.replace(/^\/(?:api\/)?docker-eval/, "");
 		if (
 			!["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
 			request.headers.get("sec-fetch-site") === "cross-site" ||
@@ -235,21 +230,6 @@ export async function createDockerConsole(
 		)
 			return new Response(null, { status: 415 });
 		try {
-			if (request.method === "GET" && route === "/app.js")
-				return new Response(clientScript, {
-					headers: { "content-type": "application/javascript" },
-				});
-			if (request.method === "GET" && route === "/styles.css")
-				return new Response(stylesheet, {
-					headers: { "content-type": "text/css" },
-				});
-			if (request.method === "GET" && (route === "" || route === "/"))
-				return new Response(html, {
-					headers: {
-						"content-type": "text/html;charset=utf-8",
-						"cache-control": "no-store",
-					},
-				});
 			const entry = /^\/(cases|agents)\/([a-f0-9-]{36})$/.exec(route);
 			if (request.method === "GET" && entry) {
 				const record = await repo.get(entry[1] as Kind, entry[2]);

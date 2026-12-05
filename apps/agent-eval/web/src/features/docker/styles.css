@@ -1,33 +1,6 @@
 * {
 	box-sizing: border-box;
 }
-body {
-	margin: 0;
-	color: #222b34;
-	background: #f4f6f8;
-	font:
-		14px / 1.55 system-ui,
-		"Microsoft YaHei",
-		sans-serif;
-}
-header {
-	height: 60px;
-	background: #182e39;
-	color: white;
-	display: flex;
-	align-items: center;
-	padding: 0 4vw;
-	gap: 36px;
-}
-header strong {
-	font-size: 19px;
-	font-weight: 650;
-	letter-spacing: 0.01em;
-}
-nav {
-	display: flex;
-	height: 100%;
-}
 button,
 select,
 input,
@@ -51,27 +24,15 @@ button:disabled {
 	opacity: 0.55;
 	cursor: default;
 }
-header button {
-	background: none;
-	border: 0;
-	color: #c7d7d8;
-	border-radius: 0;
-	border-bottom: 3px solid transparent;
-	padding: 0 20px;
-}
-header button.active {
-	color: white;
-	border-bottom-color: #66cebd;
-}
 .primary {
-	background: #136957;
+	background: #1677ff;
 	color: white;
-	border-color: #136957;
+	border-color: #1677ff;
 }
 main {
 	max-width: 1430px;
-	margin: 28px auto;
-	padding: 0 3.5vw;
+	margin: 0 auto;
+	padding: 0;
 }
 h1 {
 	font-size: 26px;
@@ -278,7 +239,7 @@ dialog::backdrop {
 	background: #172b365e;
 }
 a {
-	color: #136957;
+	color: #1677ff;
 }
 dialog footer {
 	display: flex;

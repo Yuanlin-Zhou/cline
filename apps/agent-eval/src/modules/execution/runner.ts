@@ -2,7 +2,8 @@ import { TerminalTrace } from "./terminal-trace.js";
 import { checkWindow, taskReplyBudget } from "./token-budget.js";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
-import { CORE_BUILD_VERSION } from "@cline/core";
+import { clinePackage } from "./cline-packages.js";
+
 import type { ToolPolicy } from "@cline/sdk";
 import type {
 	CliOverrides,
@@ -179,7 +180,7 @@ async function runCase(input: {
 					node: process.versions.node,
 					platform: process.platform,
 					application: "agent-eval/0.0.0",
-					sdk: CORE_BUILD_VERSION,
+					sdk: clinePackage("@cline/core").CORE_BUILD_VERSION,
 				},
 			};
 			record();

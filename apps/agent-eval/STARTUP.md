@@ -261,7 +261,7 @@ MongoDB 集成测试需单独设置 `EVAL_TEST_MONGODB_URI` 并执行 `bun run t
 
 ## 10. 源码启动与发布包的区别
 
-本说明的 Web/MongoDB 准备流程针对仓库源码。`bun run package` 生成的现有发布包主要提供 CLI，**不是完整 Web 服务或 Windows 单文件 EXE**；不能把源码中的 `bun run web`、`mongo:prepare` 命令直接套到该包。发布包安装和运行见 [README.release.md](README.release.md)。
+默认发布包包含完整 Web、CLI 和 Docker 评测功能。解压后运行 `bun install --production --ignore-scripts` 和 `bun run web`。需要执行 Cline 案例时选择 `bun run package:cline` 生成的包。详见 [README.release.md](README.release.md)。
 
 更多案例与配置示例见 [examples/README.md](examples/README.md)；上传脚本协议见 [docs/uploaded-verifiers.md](docs/uploaded-verifiers.md)；MongoDB 文档合同与迁移细节见 [docs/mongodb.md](docs/mongodb.md)。
 

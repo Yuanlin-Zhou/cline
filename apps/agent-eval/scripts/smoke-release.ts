@@ -17,6 +17,32 @@ process.env.CLINE_SANDBOX_DATA_DIR = stateRoot;
 process.env.CLINE_LOG_ENABLED = "0";
 process.env.CLINE_EVAL_SMOKE_KEY = "local-mock-not-a-real-key";
 
+// Boot the packaged main server from its own module graph.
+const main = await import(
+	pathToFileURL(path.resolve(packageRoot, "dist/api/server.js")).href
+);
+const application = await main.createEvalServer({
+	directory: stateRoot,
+	port: 0,
+	storage: "sqlite",
+});
+try {
+	const base = "http://127.0.0.1:" + application.server.port;
+	const page = await fetch(base);
+	if (!page.ok || !(await page.text()).includes('id="root"'))
+		throw Error("Missing packaged evaluation UI");
+	const catalog = await fetch(base + "/api/docker-eval/state");
+	if (!catalog.ok || !Array.isArray((await catalog.json()).agents))
+		throw Error("Missing Docker API");
+} finally {
+	await application.close();
+}
+const manifest = await Bun.file(path.join(packageRoot, "package.json")).json();
+if (!manifest.dependencies["@cline/sdk"]) {
+	console.log("Verified complete Web deployment without the Cline adapter");
+	process.exit(0);
+}
+
 const requests: string[] = [];
 const server = Bun.serve({
 	hostname: "127.0.0.1",

@@ -4,12 +4,8 @@ import { tokenCount } from "../execution/token-budget.js";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import {
-	type ApiHandler,
-	BUILT_IN_PROVIDER_IDS,
-	createHandlerAsync,
-	hasRegisteredHandler,
-} from "@cline/llms";
+import type { ApiHandler } from "@cline/llms";
+import { clinePackage } from "../execution/cline-packages.js";
 import type { EvalCaseResult } from "../../contracts/evaluation.js";
 import { resolveHeaders } from "../../contracts/headers.js";
 import { redact, redactValue, sha256 } from "../evidence/evidence.js";
@@ -68,6 +64,8 @@ export function preflightJudge(
 	if (!config?.enabled) return;
 	const model = config.model;
 	if (!model) throw Error("Judge 模型未配置");
+	const { BUILT_IN_PROVIDER_IDS, hasRegisteredHandler } =
+		clinePackage("@cline/llms");
 	if (
 		!(BUILT_IN_PROVIDER_IDS as readonly string[]).includes(model.providerId) &&
 		!hasRegisteredHandler(model.providerId)
@@ -353,7 +351,7 @@ export async function scoreWithJudge(options: {
 		}, config.timeoutMs);
 		const work = (async () => {
 			const { system, messages } = judgeRequest(config, input);
-			handler = await createHandlerAsync({
+			handler = await clinePackage("@cline/llms").createHandlerAsync({
 				providerId: model.providerId,
 				modelId: model.modelId,
 				baseUrl: model.baseUrl,

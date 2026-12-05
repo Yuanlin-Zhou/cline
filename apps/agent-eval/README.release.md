@@ -1,6 +1,8 @@
-# Cline Agent Eval 发布包
+# Agent Eval 发布包
 
-此包包含评测工具的 JavaScript 编译产物、示例配置，以及从本地仓库打包的五个 Cline SDK 包。无需克隆整个 Cline 仓库。它不是单文件 EXE；第三方运行依赖需要首次联网安装。
+默认包包含完整 Web、评测 API、CLI、示例及 Docker 评测功能。部署机器需要 Bun 1.3.13；Docker 完整任务还需要可用的本地 Docker。安装依赖后执行 `bun run web`。左侧导航可以管理 Docker 案例、Agent、运行与结果对比。
+
+以下使用 Cline 的示例需要构建时选择 `bun run package:cline`，该版本包含配套的 SDK。
 
 ## Windows PowerShell
 

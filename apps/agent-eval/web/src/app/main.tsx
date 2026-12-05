@@ -58,9 +58,20 @@ const Settings = lazy(() =>
 const Scorers = lazy(() =>
 	import("../features/scorers/page").then((m) => ({ default: m.ScorersPage })),
 );
+const DockerPage = lazy(() => import("../features/docker/page"));
+const dockerTabs = {
+	runs: "Docker 评测运行",
+	cases: "Docker 案例",
+	agents: "Agent 配置",
+	compare: "Docker 结果对比",
+};
 const destinations = [
 	{ key: "cases", label: "案例集", icon: <FolderOpenOutlined /> },
-	{ key: "docker-eval", label: "Docker 评测", icon: <CodeOutlined /> },
+	...Object.entries(dockerTabs).map(([tab, label]) => ({
+		key: "docker/" + tab,
+		label,
+		icon: <CodeOutlined />,
+	})),
 	{ key: "runs", label: "评测批次", icon: <ProfileOutlined /> },
 	{ key: "verifiers", label: "验证脚本", icon: <CodeOutlined /> },
 	{ key: "scorers", label: "LLM 评分器", icon: <AuditOutlined /> },
@@ -84,15 +95,17 @@ function Layout() {
 		}
 	}
 	const route = useLocation();
-	const active = route.pathname.startsWith("/scorers")
-		? "scorers"
-		: route.pathname.startsWith("/run")
-			? "runs"
-			: route.pathname.startsWith("/verifiers")
-				? "verifiers"
-				: route.pathname.startsWith("/settings")
-					? "settings"
-					: "cases";
+	const active = route.pathname.startsWith("/docker/")
+		? route.pathname.slice(1)
+		: route.pathname.startsWith("/scorers")
+			? "scorers"
+			: route.pathname.startsWith("/run")
+				? "runs"
+				: route.pathname.startsWith("/verifiers")
+					? "verifiers"
+					: route.pathname.startsWith("/settings")
+						? "settings"
+						: "cases";
 	return (
 		<NoticesProvider>
 			<a className="SkipLink" href="#app">
@@ -123,12 +136,7 @@ function Layout() {
 								key,
 								icon,
 								title: label,
-								label:
-									key === "docker-eval" ? (
-										<a href="/docker-eval/">Docker 评测</a>
-									) : (
-										<NavLink to={`/${key}`}>{label}</NavLink>
-									),
+								label: <NavLink to={`/${key}`}>{label}</NavLink>,
 							}))}
 						/>
 					</nav>
@@ -182,6 +190,10 @@ const router = createHashRouter([
 			{ path: "case/new", element: <Case /> },
 			{ path: "case/:id", element: <Case /> },
 			{ path: "import", element: <Imports /> },
+			...Object.keys(dockerTabs).map((section) => ({
+				path: "docker/" + section,
+				element: <DockerPage key={section} section={section} />,
+			})),
 			{ path: "runs", element: <Runs /> },
 			{ path: "run/new", element: <NewRun /> },
 			{ path: "run/:id", element: <Run /> },

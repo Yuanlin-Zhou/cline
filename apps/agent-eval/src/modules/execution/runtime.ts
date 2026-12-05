@@ -1,9 +1,10 @@
-import { ClineCore } from "@cline/sdk";
+import { clinePackage } from "./cline-packages.js";
+import type { ClineCore } from "@cline/sdk";
 
 export type EvaluationRuntime = ClineCore;
 /** Keep SDK initialization and its evaluation-specific approval policy together. */
 export function createEvaluationRuntime() {
-	return ClineCore.create({
+	return clinePackage("@cline/sdk").ClineCore.create({
 		clientName: "agent-eval",
 		backendMode: "local",
 		capabilities: {

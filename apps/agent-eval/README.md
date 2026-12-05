@@ -4,9 +4,7 @@
 
 Agent 日志平台一键导入现有单轮案例 / Bad case：见 [Python 接入示例](examples/python-mongodb-import/README.md)。Bad case 原始错误输出在详情中展示，不改变回放模式。
 
-A small JSON-in/JSON-out evaluator that runs the local workspace version of `ClineCore`. It is designed for one common workflow: seed a case with several earlier user/assistant turns, send one final prompt, and capture Cline's result and usage in a machine-readable report.
-
-This uses the SDK instead of spawning and scraping the terminal CLI. `initialMessages` preserves the supplied conversation history exactly, while each case still gets an isolated Cline session.
+Agent Eval serves the case catalog, run history, scoring and Docker evaluation from one Web application. Select OpenCode or another configured CLI for Docker tasks. Install the optional Cline runtime to execute SDK-backed cases.
 
 中文启动配置说明见 [STARTUP.md](STARTUP.md)，包含 MongoDB / SQLite 选择、首次准备、环境变量、模型凭据、验证脚本和迁移步骤。
 
@@ -125,7 +123,7 @@ bun run eval examples/basic.json --output results/basic.json
 
 ## Build and package
 
-Use Bun 1.3.13. From the repository root, `bun install --filter '@cline/agent-eval' --ignore-scripts` installs the example's dependency closure without running repository hook setup. Then run `bun run build:sdk`.
+Use Bun 1.3.13. From the repository root, `bun install --filter '@cline/agent-eval' --ignore-scripts` installs the example's dependency closure without running repository hook setup. Build the SDK with `bun run build:sdk` when running SDK integration tests or preparing the optional Cline distribution.
 
 From `apps/agent-eval`:
 
@@ -135,9 +133,7 @@ bun run typecheck
 bun run package
 ```
 
-The timestamped `release/` directory contains a `.tgz` archive and an unpacked `package/` folder. The release includes the local SDK packages under `vendor/`; it does not embed credentials or third-party dependencies. After extraction run `bun install --production --ignore-scripts` and `bun run start --help`. See `README.release.md` for Chinese usage instructions. This is a JavaScript distribution, not a standalone executable.
-
-To verify an extracted release after installing its dependencies, run `bun run smoke:release <absolute-package-directory>`. This starts a loopback-only mock provider, verifies that prior history and the current prompt reach the real packaged SDK, and stores test session state in a temporary directory. No real LLM credentials or requests are used.
+The timestamped `release/` directory contains the complete Web and CLI distribution. Extract it, run `bun install --production --ignore-scripts`, then `bun run web`. The default distribution runs without Cline packages. Use `bun run package:cline` to include the SDK and its providers for legacy runs. Run `bun run smoke:release <extracted-package-directory>` after installing the release dependencies. See [deployment instructions](README.release.md).
 
 ## Run from source
 
