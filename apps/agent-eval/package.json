@@ -7,6 +7,7 @@
 	"scripts": {
 		"web": "bun scripts/web.ts",
 		"docker:check-image": "bun scripts/check-local-image.ts",
+		"docker:task": "bun scripts/run-docker-task.ts",
 		"test:web": "bun test src",
 		"smoke:web": "bun run scripts/smoke-web.ts",
 		"dev": "bun run src/cli/index.ts",

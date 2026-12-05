@@ -60,3 +60,26 @@
 ## 首个实施增量
 
 在 apps/agent-eval 下运行 `bun run docker:check-image <镜像引用>` 检查执行器本地镜像。输出单行 JSON，成功包含不可变 imageId，缺失、引用错误和执行器异常分别返回对应状态及非零退出码。此入口独立于 Cline SDK。容器任务调度和双轨评分将在后续增量接入。
+
+## 第二个实施增量：独立 Docker CLI 链路
+
+在 apps/agent-eval 中执行 `bun run docker:task task.json 新输出目录`。CLI 读取单个任务快照，输出 stages.jsonl、solution.patch 及 report.json。可从以下配置开始；安装脚本示例假定案例镜像提供了内网安装工具 /opt/tools/install-opencode.sh。
+
+```json
+{
+  "image": "team/calculator:v1",
+  "repoPath": "/app/repo",
+  "execPath": "/",
+  "issue": "修复空输入时报错的问题。",
+  "failToPass": "python -m pytest -q tests/test_calc.py::test_empty_input",
+  "passToPass": "python -m pytest -q tests/test_regression.py",
+  "agent": {"model": "provider/model", "install": "sh /opt/tools/install-opencode.sh", "env": ["PROVIDER_API_KEY"]},
+  "reference": "空输入应返回零，保留既有行为。",
+  "judge": {"endpoint": "https://judge.example/v1/chat/completions", "model": "judge-model", "apiKeyEnv": "JUDGE_API_KEY", "threshold": 80},
+  "policy": "all"
+}
+```
+
+当前执行入口要求 Linux 案例镜像内有 sh、sleep、git，并使用独立的非根源码目录。Agent 安装及探活、正式调用、两次基线和两次重放评分均走本地 Docker。两份测试使用各自的干净环境。评分端支持 OpenAI 兼容 chat completions JSON 输出。policy 支持 scripts、llm、all、any，未配裁判时可运行 scripts；裁判不可用时按三值逻辑汇总。退出码 0 为通过，1 为业务未通过，2 为错误或无法判定。当前每次子命令有输出容量上限（32 MiB）。模型交互轮次按 OpenCode step_finish 计数，用量缺失用 null 表示。
+
+2026-12-05 在真实 Docker 上用有/无 .git 的两个本地镜像验证基线、模拟 CLI 的独立探活和解题、文本及新增二进制 patch 的重放、脚本判分和模拟裁判 HTTP 调用。该验证覆盖适配协议；真实 OpenCode 版本与模型服务的兼容性需另行验证。此增量使用文件快照作为执行入口，案例数据库、Web 时间线、可配置排除范围和旧 SDK 拆包仍待接入。
