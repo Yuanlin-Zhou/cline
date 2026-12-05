@@ -93,3 +93,5 @@
 浏览器操作覆盖录入四份材料、空表单校验、空状态、长任务描述、两种 Agent、待执行及进行中状态、缺镜像失败、按原快照重试、patch 下载和跨 Agent 比较。检查了桌面控件对齐、长字符串换行和错误的归属，提交新运行时清除旧详情。截图在 `specs/assets/058/` 下，包括 empty、case-edit、running、completed、comparison、error。通过构建后的原 Web 侧边栏进入独立运行台也已验证。
 
 强制停止测试服务后重新启动，原运行标记中断，已识别并清理其容器，后续排队任务继续，取消可正常终结。部署说明和脚本接口见 `apps/agent-eval/docs/docker-console.md`。执行器需要 Bun、Docker CLI 和本地 Docker 上下文，案例镜像需要 sh、sleep、git。Windows/Docker Desktop 未做实机验收。
+
+全量回归 `bun run test:web` 计 162 通过、15 跳过、7 失败。将同一环境与 work 基线 e031cb0 对照，其中 6 个同名失败可复现，涉及示例清单、案例复制、直接工作区执行与 Mongo 命令预期。另一个 Python 异常与超时用例在单独重跑所在文件时通过（6/6）。Docker 运行台和决策策略的定向测试全部通过，类型检查与发布构建通过。
