@@ -100,9 +100,9 @@ export function mountDockerPage(root, section) {
 	function table() {
 		const list = state[tab];
 		return (
-			'<div class="line top"><h1>' +
+			'<div class="line top"><h2>' +
 			(tab === "cases" ? "案例" : "Agent 配置") +
-			'</h1><button class="primary" id="new">新增' +
+			'</h2><button class="primary" id="new">新增' +
 			(tab === "cases" ? "案例" : " Agent") +
 			'</button></div><section class="card">' +
 			(list.length
@@ -180,12 +180,9 @@ export function mountDockerPage(root, section) {
 	}
 	function draw() {
 		lastDetail = "";
-		root
-			.querySelectorAll("[data-tab]")
-			.forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
 		if (tab === "compare") {
 			$("page").innerHTML =
-				'<h1>结果对比</h1><section class="card"><label class="filter">选择案例<select id="compareCase">' +
+				'<h2>结果对比</h2><section class="card"><label class="filter">选择案例<select id="compareCase">' +
 				opts(
 					state.cases.map((x) => [x.id, x.value.name]),
 					compareCase,
@@ -212,8 +209,22 @@ export function mountDockerPage(root, section) {
 			});
 			return;
 		}
+		if ((!state.cases.length || !state.agents.length) && !state.runs.length) {
+			const needsCase = !state.cases.length;
+			$("page").innerHTML =
+				'<section class="card setup"><h2>准备第一次评测</h2><p>' +
+				(needsCase
+					? "先添加案例，指定本地镜像、任务和验收脚本。"
+					: "案例已就绪。配置一个 Agent 后即可开始运行。") +
+				'</p><a class="button primary" href="#/docker/' +
+				(needsCase ? 'cases">添加案例' : 'agents">配置 Agent') +
+				"</a><details><summary>试跑内置示例</summary><p>保持 Web 服务运行，在评测系统目录的新终端执行：</p><pre>docker build -t agent-eval-quickstart:max-v1 examples/docker-quickstart\nbun examples/docker-quickstart/start.ts " +
+				esc(location.origin) +
+				"</pre><p>示例通过固定 CLI 修复一行代码，无需模型密钥。</p></details></section>";
+			return;
+		}
 		$("page").innerHTML =
-			'<h1>Docker 评测运行</h1><section class="card launch"><label>案例<select id="case">' +
+			'<h2>发起评测</h2><section class="card launch"><label>案例<select id="case">' +
 			opts(
 				state.cases.map((x) => [x.id, x.value.name]),
 				selectedCase,
@@ -291,7 +302,7 @@ export function mountDockerPage(root, section) {
 		history();
 		if (!selected) {
 			$("detail").innerHTML =
-				'<h2>运行详情</h2><p class="empty">配置案例和 Agent 后，即可开始第一次运行。</p>';
+				'<h2>运行详情</h2><p class="empty">开始运行后，这里会显示评测进度和结果。</p>';
 			return;
 		}
 		const r = await api("runs/" + selected);
@@ -594,8 +605,20 @@ export function mountDockerPage(root, section) {
 		if (loading || busy || tab !== "runs" || $("editor").open) return;
 		loading = true;
 		try {
-			state.runs = await api("runs");
-			await details();
+			if (!$("detail")) {
+				const previousCases = state.cases.length,
+					previousAgents = state.agents.length;
+				await refresh();
+				if (
+					state.runs.length ||
+					state.cases.length !== previousCases ||
+					state.agents.length !== previousAgents
+				)
+					draw();
+			} else {
+				state.runs = await api("runs");
+				await details();
+			}
 		} catch (e) {
 			alertError(e);
 		} finally {

@@ -291,3 +291,7 @@ th {
 .timeline li span {
 	overflow-wrap: anywhere;
 }
+
+.setup p { color: #475569; }
+.setup a.primary { display: inline-block; background: #1677ff; color: white; text-decoration: none; }
+.setup details { margin-top: 20px; border-top: 1px solid #e2e8f0; padding-top: 14px; }

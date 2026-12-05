@@ -2,7 +2,7 @@
 
 首次使用可以运行[整数最大值示例](../examples/docker-quickstart/README.md)，在页面查看一次真实的容器评测、脚本退出码变化和修复补丁。
 
-在 apps/agent-eval 运行 `bun run web`，通过主网页左侧的 Docker 案例、Agent 配置、Docker 评测运行和 Docker 结果对比进入功能。运行 `bun run package` 生成完整评测系统发布包，解压后执行 `bun install --production --ignore-scripts` 和 `bun run web`。服务默认监听 http://127.0.0.1:3130 。EVAL_PORT 可更改端口，EVAL_DATA_DIR 指向原数据目录时沿用其 docker 子目录的案例与运行历史。
+在 apps/agent-eval 运行 `bun run web`，点击主网页左侧「Docker 评测」，通过页内的「运行」「案例」「Agent 配置」「结果对比」切换功能。运行 `bun run package` 生成完整评测系统发布包，解压后执行 `bun install --production --ignore-scripts` 和 `bun run web`。服务默认监听 http://127.0.0.1:3130 。EVAL_PORT 可更改端口，EVAL_DATA_DIR 指向原数据目录时沿用其 docker 子目录的案例与运行历史。
 
 MongoDB 模式使用主服务的 EVAL_CASE_STORAGE、EVAL_MONGODB_URI 和 EVAL_MONGODB_DATABASE 配置。先按主服务部署说明准备案例库；Docker 案例和 Agent 存在普通集合 agent_eval_docker_catalog（EVAL_DOCKER_COLLECTION 可覆盖），快照、队列和证据存于本地。
 

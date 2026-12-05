@@ -60,18 +60,14 @@ const Scorers = lazy(() =>
 );
 const DockerPage = lazy(() => import("../features/docker/page"));
 const dockerTabs = {
-	runs: "Docker 评测运行",
-	cases: "Docker 案例",
+	runs: "运行",
+	cases: "案例",
 	agents: "Agent 配置",
-	compare: "Docker 结果对比",
+	compare: "结果对比",
 };
 const destinations = [
 	{ key: "cases", label: "案例集", icon: <FolderOpenOutlined /> },
-	...Object.entries(dockerTabs).map(([tab, label]) => ({
-		key: "docker/" + tab,
-		label,
-		icon: <CodeOutlined />,
-	})),
+	{ key: "docker", label: "Docker 评测", icon: <CodeOutlined /> },
 	{ key: "runs", label: "评测批次", icon: <ProfileOutlined /> },
 	{ key: "verifiers", label: "验证脚本", icon: <CodeOutlined /> },
 	{ key: "scorers", label: "LLM 评分器", icon: <AuditOutlined /> },
@@ -96,7 +92,7 @@ function Layout() {
 	}
 	const route = useLocation();
 	const active = route.pathname.startsWith("/docker/")
-		? route.pathname.slice(1)
+		? "docker"
 		: route.pathname.startsWith("/scorers")
 			? "scorers"
 			: route.pathname.startsWith("/run")
@@ -190,10 +186,29 @@ const router = createHashRouter([
 			{ path: "case/new", element: <Case /> },
 			{ path: "case/:id", element: <Case /> },
 			{ path: "import", element: <Imports /> },
-			...Object.keys(dockerTabs).map((section) => ({
-				path: "docker/" + section,
-				element: <DockerPage key={section} section={section} />,
-			})),
+			{
+				path: "docker",
+				element: (
+					<section className="DockerWorkspace">
+						<h1>Docker 评测</h1>
+						<nav aria-label="Docker 评测子导航">
+							{Object.entries(dockerTabs).map(([key, label]) => (
+								<NavLink key={key} to={key}>
+									{label}
+								</NavLink>
+							))}
+						</nav>
+						<Outlet />
+					</section>
+				),
+				children: [
+					{ index: true, element: <Navigate replace to="runs" /> },
+					...Object.keys(dockerTabs).map((section) => ({
+						path: section,
+						element: <DockerPage key={section} section={section} />,
+					})),
+				],
+			},
 			{ path: "runs", element: <Runs /> },
 			{ path: "run/new", element: <NewRun /> },
 			{ path: "run/:id", element: <Run /> },
