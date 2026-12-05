@@ -8,7 +8,7 @@ export type JudgeConfig = {
 
 export function decide(
 	policy: DecisionPolicy,
-	scripts: boolean,
+	scripts: boolean | null,
 	judge: boolean | null,
 ) {
 	switch (policy) {
@@ -17,9 +17,17 @@ export function decide(
 		case "llm":
 			return judge;
 		case "all":
-			return scripts ? judge : false;
+			return scripts === false || judge === false
+				? false
+				: scripts === null
+					? null
+					: judge;
 		case "any":
-			return scripts ? true : judge;
+			return scripts === true || judge === true
+				? true
+				: scripts === null
+					? null
+					: judge;
 	}
 }
 

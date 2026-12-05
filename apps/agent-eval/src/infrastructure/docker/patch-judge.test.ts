@@ -13,3 +13,12 @@ test("an unavailable judge propagates only when the decision needs its vote", ()
 		}
 	}
 });
+
+test("missing script verdict honours the chosen decision policy", () => {
+	expect(decide("scripts", null, true)).toBeNull();
+	expect(decide("all", null, false)).toBe(false);
+	expect(decide("any", null, true)).toBe(true);
+	expect(decide("all", null, true)).toBeNull();
+	expect(decide("any", null, false)).toBeNull();
+	expect(decide("any", null, null)).toBeNull();
+});

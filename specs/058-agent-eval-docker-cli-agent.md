@@ -1,6 +1,6 @@
 # SPEC-058 独立评测服务与 Docker CLI Agent 完整任务
 
-状态：Approved / 实施中，2026-12-05。用户要求从最新 work 新建分支开始实施。
+状态：Implemented，2026-12-05。按用户确认的范围，从 work 的 e031cb0 建立 feat/agent-eval-docker-cli 分支。
 
 ## 目标与边界
 
@@ -83,3 +83,13 @@
 当前执行入口要求 Linux 案例镜像内有 sh、sleep、git，并使用独立的非根源码目录。Agent 安装及探活、正式调用、两次基线和两次重放评分均走本地 Docker。两份测试使用各自的干净环境。评分端支持 OpenAI 兼容 chat completions JSON 输出。policy 支持 scripts、llm、all、any，未配裁判时可运行 scripts；裁判不可用时按三值逻辑汇总。退出码 0 为通过，1 为业务未通过，2 为错误或无法判定。当前每次子命令有输出容量上限（32 MiB）。模型交互轮次按 OpenCode step_finish 计数，用量缺失用 null 表示。
 
 2026-12-05 在真实 Docker 上用有/无 .git 的两个本地镜像验证基线、模拟 CLI 的独立探活和解题、文本及新增二进制 patch 的重放、脚本判分和模拟裁判 HTTP 调用。该验证覆盖适配协议；真实 OpenCode 版本与模型服务的兼容性需另行验证。此增量使用文件快照作为执行入口，案例数据库、Web 时间线、可配置排除范围和旧 SDK 拆包仍待接入。
+
+## 独立部署与 Web 验收记录
+
+2026-12-05 完成独立运行台。构建入口为 `apps/agent-eval` 下的 `bun run docker:package`。交付目录 `dist/standalone/docker-console` 包含 Web 服务、单次任务 CLI、包清单和部署说明。原 Web 侧边栏也可进入同一运行台。SQLite 模式在仓库外干净目录用 Bun 启动，MongoDB 模式安装可选驱动后连接 MongoDB 8。两种模式均保存四份案例材料和可选的 Agent 配置，运行记录冻结案例、Agent、模型和策略。详情、下载、比较及重试均使用本次运行证据。
+
+在 Linux Docker 和桌面 Chromium 中对同一案例分别选择真实 OpenCode 1.19.6 和自定义命令适配器，两次均完成任务、下载 patch 并通过双轨评分。OpenCode 执行工具写入 new.bin，正式任务报告两轮、输入 20 和输出 6 token。探活单独执行。模型和裁判使用本地可重复的兼容 HTTP 服务，验收覆盖 CLI、工具调用、协议与流程，未测外部模型的判分质量。另用默认根执行目录和 LLM 单轨策略执行，修复测试返回设施退出码 2 时，保留脚本无法判定与裁判通过的独立结果。
+
+浏览器操作覆盖录入四份材料、空表单校验、空状态、长任务描述、两种 Agent、待执行及进行中状态、缺镜像失败、按原快照重试、patch 下载和跨 Agent 比较。检查了桌面控件对齐、长字符串换行和错误的归属，提交新运行时清除旧详情。截图在 `specs/assets/058/` 下，包括 empty、case-edit、running、completed、comparison、error。通过构建后的原 Web 侧边栏进入独立运行台也已验证。
+
+强制停止测试服务后重新启动，原运行标记中断，已识别并清理其容器，后续排队任务继续，取消可正常终结。部署说明和脚本接口见 `apps/agent-eval/docs/docker-console.md`。执行器需要 Bun、Docker CLI 和本地 Docker 上下文，案例镜像需要 sh、sleep、git。Windows/Docker Desktop 未做实机验收。

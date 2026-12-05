@@ -1,3 +1,4 @@
+import type { createDockerConsole } from "../docker-console/service.js";
 import path from "node:path";
 import type { Run } from "../contracts/catalog.js";
 import { defaultDataDirectory } from "../infrastructure/filesystem/paths.js";
@@ -123,6 +124,7 @@ export async function createEvalServer(
 			}
 			return undefined;
 		};
+		let dockerConsole: ReturnType<typeof createDockerConsole> | undefined;
 		const server = Bun.serve({
 			hostname: "127.0.0.1",
 			port: options.port ?? Number(process.env.EVAL_PORT ?? 3130),
@@ -139,6 +141,17 @@ export async function createEvalServer(
 				try {
 					const route = url.pathname;
 					const method = request.method;
+					if (route === "/docker-eval" || route.startsWith("/docker-eval/")) {
+						dockerConsole ??= import("../docker-console/service.js")
+							.then(({ createDockerConsole }) =>
+								createDockerConsole(path.join(directory, "docker"), storage),
+							)
+							.catch((error) => {
+								dockerConsole = undefined;
+								throw error;
+							});
+						return await (await dockerConsole).handle(request);
+					}
 					if (!route.startsWith("/api/")) return staticResponse(request, url);
 					if (
 						method !== "GET" &&
@@ -177,6 +190,7 @@ export async function createEvalServer(
 					if (["queued", "running"].includes(run.status)) queue.cancel(run.id);
 				await server.stop(true);
 				await queue.idle();
+				if (dockerConsole) await (await dockerConsole).close();
 				await verifierTests.close();
 				await judgeScores.close();
 				await catalog.close();

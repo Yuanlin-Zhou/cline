@@ -60,6 +60,7 @@ const Scorers = lazy(() =>
 );
 const destinations = [
 	{ key: "cases", label: "案例集", icon: <FolderOpenOutlined /> },
+	{ key: "docker-eval", label: "Docker 评测", icon: <CodeOutlined /> },
 	{ key: "runs", label: "评测批次", icon: <ProfileOutlined /> },
 	{ key: "verifiers", label: "验证脚本", icon: <CodeOutlined /> },
 	{ key: "scorers", label: "LLM 评分器", icon: <AuditOutlined /> },
@@ -122,7 +123,12 @@ function Layout() {
 								key,
 								icon,
 								title: label,
-								label: <NavLink to={`/${key}`}>{label}</NavLink>,
+								label:
+									key === "docker-eval" ? (
+										<a href="/docker-eval/">Docker 评测</a>
+									) : (
+										<NavLink to={`/${key}`}>{label}</NavLink>
+									),
 							}))}
 						/>
 					</nav>

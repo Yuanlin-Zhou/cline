@@ -19,15 +19,25 @@ export interface DockerTask {
 	policy?: DecisionPolicy;
 	failToPass: string;
 	passToPass: string;
-	agent: { install: string; model: string; env?: string[] };
+	agent: {
+		install: string;
+		model: string;
+		env?: string[];
+		adapter?: "opencode" | "command";
+		runScript?: string;
+		versionScript?: string;
+	};
+	includePaths?: string[];
+	excludePaths?: string[];
 	timeoutMs?: number;
 }
 
 export type StageEvent = {
 	stage: string;
-	status: "started" | "completed" | "error";
+	status: "started" | "completed" | "error" | "activity";
 	at: string;
 	durationMs?: number;
+	detail?: string;
 };
 
 async function docker(
@@ -35,6 +45,7 @@ async function docker(
 	input: Buffer | string = "",
 	timeout = 30000,
 	signal?: AbortSignal,
+	observe?: (chunk: Buffer) => void,
 ) {
 	const child = spawn("docker", args, {
 		windowsHide: true,
@@ -51,8 +62,10 @@ async function docker(
 	] as const) {
 		stream.on("data", (chunk: Buffer) => {
 			bytes += chunk.length;
-			if (bytes <= 32 * 1024 * 1024) chunks.push(chunk);
-			else child.kill("SIGKILL");
+			if (bytes <= 32 * 1024 * 1024) {
+				chunks.push(chunk);
+				if (stream === child.stdout) observe?.(chunk);
+			} else child.kill("SIGKILL");
 		});
 	}
 	child.stdin.on("error", () => {});
@@ -83,10 +96,15 @@ function success(
 function openCodeResult(output: Buffer) {
 	let reply = "";
 	let steps = 0;
-	const usage: Record<"total" | "input" | "output", number | null> = {
+	const usage: Record<
+		"total" | "input" | "output" | "cacheRead" | "cacheWrite",
+		number | null
+	> = {
 		total: 0,
 		input: 0,
 		output: 0,
+		cacheRead: 0,
+		cacheWrite: 0,
 	};
 	for (const line of output.toString("utf8").split("\n").filter(Boolean)) {
 		const event = JSON.parse(line);
@@ -95,8 +113,20 @@ function openCodeResult(output: Buffer) {
 			reply += event.part.text;
 		if (event.type === "step_finish") {
 			steps++;
-			for (const key of ["total", "input", "output"] as const) {
-				const value = event.part?.tokens?.[key];
+			for (const key of [
+				"total",
+				"input",
+				"output",
+				"cacheRead",
+				"cacheWrite",
+			] as const) {
+				const t = event.part?.tokens;
+				const value =
+					key === "cacheRead"
+						? t?.cache?.read
+						: key === "cacheWrite"
+							? t?.cache?.write
+							: t?.[key];
 				if (!Number.isSafeInteger(value) || value < 0) usage[key] = null;
 				else if (usage[key] !== null) usage[key] += value;
 			}
@@ -111,15 +141,34 @@ export async function runDockerTask(
 	onStage: (event: StageEvent) => void,
 	signal?: AbortSignal,
 	onPatch?: (patch: Buffer) => Promise<void>,
+	runId?: string,
 ) {
-	async function stage<T>(name: string, work: () => Promise<T>) {
+	let currentStage = "";
+	async function stage<T>(
+		name: string,
+		work: () => Promise<T>,
+		describe?: (result: T) => string,
+	) {
 		const started = Date.now();
+		const parent = currentStage;
+		currentStage = name;
 		onStage({ stage: name, status: "started", at: new Date().toISOString() });
+		const waiting = setInterval(() => {
+			if (currentStage === name)
+				onStage({
+					stage: name,
+					status: "activity",
+					at: new Date().toISOString(),
+					durationMs: Date.now() - started,
+					detail: "等待当前阶段完成",
+				});
+		}, 30000);
 		try {
 			const result = await work();
 			onStage({
 				stage: name,
 				status: "completed",
+				detail: describe?.(result),
 				at: new Date().toISOString(),
 				durationMs: Date.now() - started,
 			});
@@ -128,20 +177,51 @@ export async function runDockerTask(
 			onStage({
 				stage: name,
 				status: "error",
+				detail: error instanceof Error ? error.message : String(error),
 				at: new Date().toISOString(),
 				durationMs: Date.now() - started,
 			});
 			throw error;
+		} finally {
+			clearInterval(waiting);
+			currentStage = parent;
 		}
 	}
 	const repo = path.posix.normalize(task.repoPath);
 	const cwd = task.execPath ?? "/";
 	if (
 		!path.posix.isAbsolute(repo) ||
-		repo === "/" ||
+		(repo === "/" && !task.includePaths?.length) ||
 		!path.posix.isAbsolute(cwd)
 	)
 		throw Error("Set an absolute execPath and a dedicated absolute repoPath");
+	const paths = [...(task.includePaths ?? []), ...(task.excludePaths ?? [])];
+	for (const entry of paths) {
+		if (
+			!entry ||
+			entry.startsWith("/") ||
+			entry.includes("\\") ||
+			entry
+				.split("/")
+				.some(
+					(part) => !part || part === "." || part === ".." || part === ".git",
+				)
+		)
+			throw Error("Invalid repository-relative source path");
+	}
+	const scope = [
+		...(task.includePaths?.length
+			? task.includePaths.map((p) => ":(top,literal)" + p)
+			: ["."]),
+		...(task.excludePaths ?? []).map((p) => ":(top,exclude,literal)" + p),
+	];
+	const adapter = task.agent.adapter ?? "opencode";
+	if (
+		!["opencode", "command"].includes(adapter) ||
+		(adapter === "command" &&
+			(!task.agent.runScript?.trim() || !task.agent.versionScript?.trim()))
+	)
+		throw Error("Invalid Agent adapter configuration");
 	const timeout = task.timeoutMs ?? 300000;
 	if (!Number.isSafeInteger(timeout) || timeout <= 0 || timeout > 2147483647)
 		throw Error("Invalid timeoutMs");
@@ -173,19 +253,27 @@ export async function runDockerTask(
 			task.judge.threshold > 100)
 	)
 		throw Error("Invalid judge configuration or missing reference");
-	const imageId = await stage("image.check", async () => {
-		const check = await checkLocalImage(task.image);
-		if (check.status !== "ready")
-			throw Error(check.status + ": " + check.message);
-		return check.imageId;
-	});
-	async function inContainer<T>(work: (id: string) => Promise<T>) {
+	const imageId = await stage(
+		"image.check",
+		async () => {
+			const check = await checkLocalImage(task.image);
+			if (check.status !== "ready")
+				throw Error(check.status + ": " + check.message);
+			return check.imageId;
+		},
+		(id) => id,
+	);
+	async function inContainer<T>(
+		work: (id: string) => Promise<T>,
+		solve = false,
+	) {
 		signal?.throwIfAborted();
 		const name = "agent-eval-" + randomUUID();
 		success(
 			await docker([
 				"create",
 				"--pull=never",
+				...(runId ? ["--label", "agent-eval.run=" + runId] : []),
 				"--name",
 				name,
 				"--entrypoint",
@@ -196,15 +284,21 @@ export async function runDockerTask(
 			"container create",
 		);
 		try {
-			success(
-				await docker(["start", name], "", 30000, signal),
-				"container start",
-			);
+			const start = async () =>
+				success(
+					await docker(["start", name], "", 30000, signal),
+					"container start",
+				);
+			if (solve) await stage("container.start", start, () => name);
+			else await start();
 			return await work(name);
 		} finally {
-			await stage("container.cleanup", async () => {
-				success(await docker(["rm", "-fv", name]), "container cleanup");
-			});
+			await stage(
+				solve ? "solution.cleanup" : "container.cleanup",
+				async () => {
+					success(await docker(["rm", "-fv", name]), "container cleanup");
+				},
+			);
 		}
 	}
 	const checks = [
@@ -218,12 +312,14 @@ export async function runDockerTask(
 		args: string[],
 		input: Buffer | string = "",
 		environment: string[] = [],
+		observe?: (chunk: Buffer) => void,
 	) {
 		return docker(
 			["exec", "-i", "-w", dir, ...environment, id, ...args],
 			input,
 			timeout,
 			signal,
+			observe,
 		);
 	}
 	async function git(id: string, args: string[], input: Buffer | string = "") {
@@ -238,7 +334,7 @@ export async function runDockerTask(
 		);
 	}
 	async function tree(id: string) {
-		await git(id, ["add", "-f", "-A", "--", "."]);
+		await git(id, ["add", "-f", "-A", "--", ...scope]);
 		return (await git(id, ["write-tree"])).toString().trim();
 	}
 	async function baseline(id: string) {
@@ -262,8 +358,7 @@ export async function runDockerTask(
 		const separator = r.stderr.lastIndexOf("\n" + marker);
 		if (separator < 0) throw Error("Test exit status missing");
 		const code = r.stderr.slice(separator + marker.length + 1).trim();
-		if (code !== "0" && code !== "1")
-			throw Error("Test infrastructure exit " + code);
+		if (!/^\d+$/.test(code)) throw Error("Invalid test exit status");
 		return {
 			exitCode: Number(code),
 			stdout: r.stdout.toString(),
@@ -273,98 +368,205 @@ export async function runDockerTask(
 	const baselineTests = [];
 	for (const [name, script] of checks) {
 		baselineTests.push(
-			await stage("baseline." + name, () =>
-				inContainer(async (id) => {
-					const r = await test(id, script);
-					if (r.exitCode !== (name === "fail_to_pass" ? 1 : 0))
-						throw Error("invalid_case_baseline: " + name);
-					return { name, ...r };
-				}),
+			await stage(
+				"baseline." + name,
+				() =>
+					inContainer(async (id) => {
+						const r = await test(id, script);
+						if (r.exitCode !== (name === "fail_to_pass" ? 1 : 0))
+							throw Error(
+								"invalid_case_baseline: " + name + " (exit " + r.exitCode + ")",
+							);
+						return { name, ...r };
+					}),
+				(t) => "退出码 " + t.exitCode,
 			),
 		);
 	}
-	const solution = await inContainer(async (id) => {
-		const base = await stage("workspace.baseline", () => baseline(id));
-		const version = await stage("agent.install", async () => {
-			success(await exec(id, cwd, ["sh", "-s"], task.agent.install), "install");
-			return success(
-				await exec(id, cwd, ["opencode", "--version"]),
-				"opencode --version",
-			)
-				.toString()
-				.trim();
-		});
-		const runAgent = async (prompt: string) =>
-			openCodeResult(
-				success(
-					await exec(
-						id,
-						cwd,
-						[
-							"opencode",
-							"run",
-							"--format",
-							"json",
-							"--model",
-							task.agent.model,
-							"--",
-							prompt,
-						],
-						"",
-						env,
-					),
-					"opencode",
-				),
+	const solution = await stage("container.solve", () =>
+		inContainer(async (id) => {
+			const base = await stage(
+				"workspace.baseline",
+				() => baseline(id),
+				(sha) => sha,
 			);
-		const probe = await stage("agent.probe", async () => {
-			const response = await runAgent("你好");
-			if (!response.reply.trim()) throw Error("Empty OpenCode probe reply");
-			if ((await tree(id)) !== base)
-				throw Error("Agent setup changed the source baseline");
-			return { steps: response.steps, usage: response.usage };
-		});
-		const start = Date.now();
-		const result = await stage("agent.task", () =>
-			runAgent("Repository: " + repo + "\n\n" + task.issue),
-		);
-		const durationMs = Date.now() - start;
-		return stage("patch.collect", async () => {
-			const final = await tree(id);
-			const patch = await git(id, [
-				"diff",
-				"--binary",
-				"--full-index",
-				"--no-ext-diff",
-				"--no-textconv",
-				base,
-				final,
-				"--",
-			]);
-			return { base, final, patch, version, probe, result, durationMs };
-		});
-	});
+			const version = await stage(
+				"agent.install",
+				async () => {
+					success(
+						await exec(id, cwd, ["sh", "-s"], task.agent.install),
+						"install",
+					);
+					return success(
+						await exec(
+							id,
+							cwd,
+							adapter === "command"
+								? ["sh", "-c", task.agent.versionScript!]
+								: ["opencode", "--version"],
+						),
+						"Agent version",
+					)
+						.toString()
+						.trim();
+				},
+				(v) => v,
+			);
+			const runAgent = async (prompt: string, phase: string) => {
+				let pending = "",
+					steps = 0;
+				function observe(chunk: Buffer) {
+					pending += chunk.toString("utf8");
+					const lines = pending.split("\n");
+					pending = lines.pop()!;
+					for (const line of lines) {
+						let event;
+						try {
+							event = JSON.parse(line);
+						} catch {
+							continue;
+						}
+						if (event.type === "step_finish")
+							onStage({
+								stage: phase,
+								status: "activity",
+								at: new Date().toISOString(),
+								detail: "模型轮次 " + ++steps + " 已完成",
+							});
+					}
+				}
+				if (adapter === "command") {
+					const raw = success(
+						await exec(
+							id,
+							cwd,
+							["sh", "-c", task.agent.runScript!, "agent", task.agent.model],
+							prompt,
+							env,
+						),
+						"Agent command",
+					);
+					const value = JSON.parse(raw.toString());
+					if (typeof value?.reply !== "string")
+						throw Error("Agent command must return JSON with a reply string");
+					const count = (n: unknown) =>
+						typeof n === "number" && Number.isSafeInteger(n) && n >= 0
+							? n
+							: null;
+					const usage = {
+						total: count(value.usage?.total),
+						input: count(value.usage?.input),
+						output: count(value.usage?.output),
+					};
+					return {
+						reply: value.reply,
+						steps: count(value.steps),
+						usage,
+						tokens: usage.total,
+					};
+				}
+				return openCodeResult(
+					success(
+						await exec(
+							id,
+							cwd,
+							[
+								"opencode",
+								"run",
+								"--format",
+								"json",
+								"--model",
+								task.agent.model,
+								"--",
+								prompt,
+							],
+							"",
+							env,
+							observe,
+						),
+						"opencode",
+					),
+				);
+			};
+			const probe = await stage("agent.probe", async () => {
+				const response = await runAgent("你好", "agent.probe");
+				if (!response.reply.trim()) throw Error("Empty Agent probe reply");
+				if ((await tree(id)) !== base)
+					throw Error("Agent setup changed the source baseline");
+				return { steps: response.steps, usage: response.usage };
+			});
+			const start = Date.now();
+			const result = await stage("agent.task", () =>
+				runAgent("Repository: " + repo + "\n\n" + task.issue, "agent.task"),
+			);
+			const durationMs = Date.now() - start;
+			return stage(
+				"patch.collect",
+				async () => {
+					const final = await tree(id);
+					const patch = await git(id, [
+						"diff",
+						"--binary",
+						"--full-index",
+						"--no-ext-diff",
+						"--no-textconv",
+						base,
+						final,
+						"--",
+					]);
+					const changed = await git(id, [
+						"diff",
+						"--name-only",
+						"-z",
+						base,
+						final,
+					]);
+					return {
+						base,
+						final,
+						patch,
+						files: changed.toString().split("\0").filter(Boolean),
+						version,
+						probe,
+						result,
+						durationMs,
+					};
+				},
+				(value) =>
+					value.files.length + " 个文件，" + value.patch.length + " 字节",
+			);
+		}, true),
+	);
 	await onPatch?.(solution.patch);
 	const tests = [];
 	for (const [name, script] of checks) {
 		tests.push(
-			await stage("grade." + name, () =>
-				inContainer(async (id) => {
-					if ((await baseline(id)) !== solution.base)
-						throw Error("Base tree mismatch");
-					if (solution.patch.length)
-						await git(
-							id,
-							["apply", "--index", "--binary", "-"],
-							solution.patch,
-						);
-					if ((await tree(id)) !== solution.final)
-						throw Error("Replayed tree mismatch");
-					return { name, ...(await test(id, script)) };
-				}),
+			await stage(
+				"grade." + name,
+				() =>
+					inContainer(async (id) => {
+						if ((await baseline(id)) !== solution.base)
+							throw Error("Base tree mismatch");
+						if (solution.patch.length)
+							await git(
+								id,
+								["apply", "--index", "--binary", "-"],
+								solution.patch,
+							);
+						if ((await tree(id)) !== solution.final)
+							throw Error("Replayed tree mismatch");
+						return { name, ...(await test(id, script)) };
+					}),
+				(t) =>
+					(t.exitCode > 1 ? "测试设施异常，退出码 " : "退出码 ") + t.exitCode,
 			),
 		);
 	}
-	const scriptPassed = tests.every((test) => test.exitCode === 0);
+	const scriptPassed = tests.some((t) => t.exitCode === 1)
+		? false
+		: tests.every((t) => t.exitCode === 0)
+			? true
+			: null;
 	let judge;
 	if (task.judge) {
 		const config = task.judge;
