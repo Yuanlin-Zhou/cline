@@ -1,3 +1,4 @@
+import { caseStatistics, statisticsTable } from "./case-statistics.js";
 import {
 	latestAttempts,
 	type RunDetail,
@@ -259,5 +260,6 @@ export function repeatReportMarkdown(
 		report.method,
 		"",
 	);
+	lines.push("## 案例统计", "", statisticsTable(caseStatistics(run.items)), "");
 	return lines.join("\n");
 }

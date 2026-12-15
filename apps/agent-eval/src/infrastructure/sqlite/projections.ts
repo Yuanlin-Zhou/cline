@@ -55,6 +55,7 @@ export function itemSummary(item: RunItem, version: number): ItemSummary {
 	return {
 		summary: true,
 		detailVersion: version,
+		toolCallCount: r?.toolCalls?.length,
 		id: item.id,
 		runId: item.runId,
 		rootItemId: item.rootItemId,

@@ -1,3 +1,4 @@
+import { cliStatistics } from "../modules/runs/case-statistics.js";
 import { randomUUID } from "node:crypto";
 import { TerminalTrace } from "../modules/execution/terminal-trace.js";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -58,6 +59,7 @@ async function main(): Promise<void> {
 			process.stderr.write(`[report] ${outputPath}\n`);
 		}
 		process.stdout.write(json);
+		process.stderr.write("\n案例统计\n" + cliStatistics(report.cases) + "\n");
 		if (
 			report.cases.some(
 				(c) => c.grading || judgeResults(c).some((b) => b.affectsOutcome),

@@ -156,6 +156,17 @@ export interface CoreCompactionSummarizerConfig {
 export type CoreCompactionStrategy = "basic" | "agentic";
 
 export interface CoreCompactionConfig {
+	/** Local hosts can align automatic compaction with their request guard. */
+	localBudget?: {
+		maxInputTokens?: number;
+		countTokens?: (serialized: string) => number;
+		onEstimate?: (estimate: {
+			iteration: number;
+			inputTokens: number;
+			triggerTokens: number;
+			maxInputTokens: number;
+		}) => void;
+	};
 	enabled?: boolean;
 	strategy?: CoreCompactionStrategy;
 	preserveRecentTokens?: number;

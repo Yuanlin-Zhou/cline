@@ -13,6 +13,7 @@ export type CaseSummary = Pick<
 export type ItemSummary = RunItem & {
 	summary: true;
 	detailVersion: number;
+	toolCallCount?: number;
 	outputHash?: string;
 	judgeGroupKey?: string;
 	gradingGroupKey?: string;

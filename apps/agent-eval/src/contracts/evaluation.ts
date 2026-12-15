@@ -46,6 +46,14 @@ export type ExecutionRuntimeRecord = {
 	actualTools?: string[];
 	modelRequests: number;
 	compactionEvents: unknown[];
+	compactionEstimate?: {
+		iteration: number;
+		inputTokens: number;
+		triggerTokens: number;
+		maxInputTokens: number;
+		reservedOutputTokens: number;
+		source: "BPE" | "SDK";
+	};
 	host: { node: string; platform: string; application: string; sdk: string };
 };
 

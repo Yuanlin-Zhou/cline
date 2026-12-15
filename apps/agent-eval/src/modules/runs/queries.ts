@@ -1,3 +1,4 @@
+import { caseStatistics } from "./case-statistics.js";
 import { randomUUID } from "node:crypto";
 import {
 	canRetry,
@@ -54,6 +55,9 @@ export class RunViews {
 				revision,
 				cursor: this.cursor(id, revision),
 				summary: summarize(all),
+				caseStatistics: ["queued", "running"].includes(run.status)
+					? undefined
+					: caseStatistics(all),
 				gradingSummary: gradingSummary(all),
 				judgeSummary: judgeSummary(all),
 				moduleSummary,

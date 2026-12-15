@@ -110,7 +110,10 @@ export type RuntimeSessionConfig = Omit<
 		NonNullable<CoreSessionConfig["checkpoint"]>,
 		"createCheckpoint"
 	>;
-	compaction?: Omit<NonNullable<CoreSessionConfig["compaction"]>, "compact">;
+	compaction?: Omit<
+		NonNullable<CoreSessionConfig["compaction"]>,
+		"compact" | "localBudget"
+	>;
 };
 
 /** Workspace paths may be omitted only at the session-start boundary. */
@@ -211,7 +214,7 @@ export function splitCoreSessionConfig(config: ClineCoreStartConfig): {
 	if (checkpoint?.createCheckpoint) {
 		localConfigOverrides.checkpoint = checkpoint;
 	}
-	if (compaction?.compact) {
+	if (compaction?.compact || compaction?.localBudget) {
 		localConfigOverrides.compaction = compaction;
 	}
 

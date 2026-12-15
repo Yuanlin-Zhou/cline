@@ -181,7 +181,9 @@ export function serializeConversation(messages: MessageWithMetadata[]): string {
 	return messages.map(serializeMessage).join("\n\n").trim();
 }
 
-export function createTokenEstimator(): EstimateMessageTokens {
+export function createTokenEstimator(
+	countTokens?: (serialized: string) => number,
+): EstimateMessageTokens {
 	const cache = new WeakMap<object, number>();
 	return (message) => {
 		const ref = message as unknown as object;
@@ -195,7 +197,9 @@ export function createTokenEstimator(): EstimateMessageTokens {
 		} catch {
 			serialized = serializeMessage(message);
 		}
-		const value = estimateTokens(serialized.length);
+		const value = countTokens
+			? countTokens(serialized)
+			: estimateTokens(serialized.length);
 		cache.set(ref, value);
 		return value;
 	};

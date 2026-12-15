@@ -23,6 +23,7 @@ export type RunOverview = Run & {
 	revision: number;
 	cursor: string;
 	items: ItemSummary[];
+	caseStatistics?: import("../modules/runs/case-statistics.js").CaseStatistic[];
 	summary: Summary;
 	gradingSummary: ReturnType<
 		typeof import("../modules/grading/summary.js").gradingSummary

@@ -1,8 +1,12 @@
 import { TerminalTrace } from "./terminal-trace.js";
-import { checkWindow, taskReplyBudget } from "./token-budget.js";
+import { checkWindow, taskReplyBudget, tokenCount } from "./token-budget.js";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
-import { CORE_BUILD_VERSION } from "@cline/core";
+import {
+	CORE_BUILD_VERSION,
+	type CoreCompactionConfig,
+	type CoreSessionConfig,
+} from "@cline/core";
 import type { ToolPolicy } from "@cline/sdk";
 import type {
 	CliOverrides,
@@ -120,6 +124,7 @@ async function runCase(input: {
 		void cline.stop(sessionId).catch(() => undefined);
 	}, timeoutMs);
 
+	let windowError: Error | undefined;
 	let runtimeRecord: EvalCaseResult["runtime"];
 	let request: ReturnType<typeof prepareRequestHeaders> | undefined;
 	try {
@@ -202,6 +207,55 @@ async function runCase(input: {
 			: undefined;
 		try {
 			input.onDiagnostic?.({ type: "worker_stage", stage: "sdk_start" });
+			const compaction: CoreCompactionConfig | undefined = runtimeRecord
+				? {
+						...runtimeRecord!.compaction,
+						localBudget: {
+							...(defaults.contextWindowTokens && replyBudget
+								? {
+										maxInputTokens: Math.max(
+											1,
+											defaults.contextWindowTokens - replyBudget,
+										),
+										countTokens: (text: string) =>
+											tokenCount(text, modelBudget),
+									}
+								: {}),
+							onEstimate: (estimate) => {
+								runtimeRecord!.compactionEstimate = {
+									...estimate,
+									reservedOutputTokens: replyBudget ?? 0,
+									source: replyBudget ? "BPE" : "SDK",
+								};
+							},
+						},
+					}
+				: undefined;
+			const hooks: CoreSessionConfig["hooks"] = {
+				beforeModel: ({ request }) => {
+					try {
+						checkWindow(modelBudget, request, replyBudget);
+					} catch (error) {
+						// The SDK can convert a hook exception to a generic error finish.
+						windowError =
+							error instanceof Error ? error : new Error(String(error));
+						if (runtimeRecord) record();
+						throw windowError;
+					}
+					if (runtimeRecord) {
+						runtimeRecord.systemPrompt = request.systemPrompt ?? "";
+						runtimeRecord.promptHash = createHash("sha256")
+							.update(runtimeRecord.systemPrompt)
+							.digest("hex");
+						runtimeRecord.actualTools = (request.tools ?? []).map(
+							(t) => t.name,
+						);
+						runtimeRecord.modelRequests++;
+						record();
+					}
+					return undefined;
+				},
+			};
 			const result = await cline.start({
 				prompt: caseDefinition.prompt,
 				initialMessages: caseDefinition.history,
@@ -231,41 +285,8 @@ async function runCase(input: {
 					cwd,
 					workspaceRoot: cwd,
 					mode: runtimeMode,
-					...(resolved
-						? {
-								compaction: runtimeRecord!.compaction,
-								hooks: {
-									beforeModel: ({
-										request,
-									}: {
-										request: {
-											systemPrompt: string;
-											tools?: { name: string }[];
-										};
-									}) => {
-										checkWindow(modelBudget, request, replyBudget);
-										runtimeRecord!.systemPrompt = request.systemPrompt;
-										runtimeRecord!.promptHash = createHash("sha256")
-											.update(request.systemPrompt)
-											.digest("hex");
-										runtimeRecord!.actualTools = (request.tools ?? []).map(
-											(t) => t.name,
-										);
-										runtimeRecord!.modelRequests++;
-										record();
-									},
-								},
-							}
-						: {}),
-					...(!resolved && defaults.contextWindowTokens
-						? {
-								hooks: {
-									beforeModel: ({ request }: { request: unknown }) => {
-										checkWindow(modelBudget, request, replyBudget);
-									},
-								},
-							}
-						: {}),
+					...(compaction ? { compaction } : {}),
+					...(runtimeRecord || defaults.contextWindowTokens ? { hooks } : {}),
 					systemPrompt:
 						resolved?.prompt ??
 						caseDefinition.systemPrompt ??
@@ -284,6 +305,7 @@ async function runCase(input: {
 			if (timedOut) {
 				throw new Error(`evaluation timed out after ${timeoutMs}ms`);
 			}
+			if (windowError) throw windowError;
 			if (!result.result) {
 				throw new Error("Cline session ended without an AgentResult");
 			}

@@ -281,7 +281,8 @@ export function createContextCompactionPrepareTurn(
 			providerId: config.providerId,
 			modelId: config.modelId,
 		} as ProviderConfig);
-	const estimateMessageTokens = createTokenEstimator();
+	const budget = userCompaction.localBudget;
+	const estimateMessageTokens = createTokenEstimator(budget?.countTokens);
 	const strategy = userCompaction?.strategy ?? "agentic";
 	const runBuiltinStrategy = BUILTIN_COMPACTION_STRATEGIES[strategy];
 	const mode = options.mode ?? "auto";
@@ -297,11 +298,14 @@ export function createContextCompactionPrepareTurn(
 			(total: number, message) => total + estimateMessageTokens(message),
 			0,
 		);
-		const requestInputTokens = estimateRequestInputTokens({
+		const request = {
 			systemPrompt: context.systemPrompt,
 			messages: context.apiMessages,
 			tools: context.tools,
-		});
+		};
+		const requestInputTokens = budget?.countTokens
+			? budget.countTokens(JSON.stringify(request))
+			: estimateRequestInputTokens(request);
 		const messageInputTokens = context.messages.reduce(
 			(total: number, message) => total + estimateMessageTokens(message),
 			0,
@@ -311,16 +315,24 @@ export function createContextCompactionPrepareTurn(
 			requestInputTokens - apiMessageTokens,
 		);
 		const maxInputTokens =
+			budget?.maxInputTokens ??
 			resolveEffectiveMaxInputTokens({
 				maxInputTokens: context.model.info?.maxInputTokens,
 				contextWindow: context.model.info?.contextWindow,
-			}) ?? DEFAULT_MAX_INPUT_TOKENS;
+			}) ??
+			DEFAULT_MAX_INPUT_TOKENS;
 		const requestTriggerTokens = maxInputTokens * COMPACTION_TRIGGER_RATIO;
 		const messageTriggerTokens = translateRequestBudgetToMessages(
 			requestTriggerTokens,
 			requestOverheadTokens,
 		);
 		const shouldCompact = requestInputTokens >= requestTriggerTokens;
+		budget?.onEstimate?.({
+			iteration: context.iteration,
+			inputTokens: requestInputTokens,
+			triggerTokens: requestTriggerTokens,
+			maxInputTokens,
+		});
 		config.logger?.debug("Context compaction diagnostics", {
 			mode: effectiveMode,
 			strategy,
@@ -560,6 +572,7 @@ export function createContextCompactionPrepareTurn(
 				kind: statusReason,
 				reason: statusReason,
 				phase: "completed",
+				strategy: executedStrategy,
 				iteration: context.iteration,
 				tokensBefore: requestInputTokens,
 				tokensAfter: afterRequestTokens,

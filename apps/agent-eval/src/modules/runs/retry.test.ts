@@ -1,3 +1,4 @@
+import { RunViews } from "./queries.js";
 import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -23,7 +24,7 @@ const result = (
 	durationMs: 10,
 	iterations: 1,
 	usage: { inputTokens: 2, outputTokens: 3, totalCost: 0.01 },
-	toolCalls: [],
+	toolCalls: [{ name: "read_files", input: {}, output: "", durationMs: 1 }],
 	assertions: [],
 });
 async function fixture(run: (store: EvalStore) => Promise<void>) {
@@ -91,6 +92,21 @@ test("reason selection retries only latest matching rounds, freezes inputs, keep
 			retryCount: 2,
 			durationMs: 100,
 		});
+		const stats = new RunViews(store).overview(run.id).caseStatistics!;
+		expect(stats).toHaveLength(8);
+		expect(stats.filter((row) => row.name === "inconclusive")).toMatchObject(
+			[1, 2].map((round) => ({
+				round,
+				status: "通过",
+				tokens: "10",
+				iterations: "2",
+				duration: "0.02",
+				calls: "2",
+			})),
+		);
+		expect(repeatReportMarkdown(store.detail(run.id))).toContain(
+			"| inconclusive | 2 | 通过 | 10 | 2 | 0.02 | 2 |",
+		);
 		const report = buildRepeatReport(store.detail(run.id));
 		expect(report.retryCount).toBe(2);
 		expect(report.firstSummary.inconclusive).toBe(2);

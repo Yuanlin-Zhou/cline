@@ -1,6 +1,10 @@
+import {
+	columns,
+	statisticsNote,
+} from "../../../../src/modules/runs/case-statistics";
 import { activityLabel } from "../../../../src/contracts/activity";
 import { useMutation } from "@tanstack/react-query";
-import { Button as AntButton, Dropdown, Empty } from "antd";
+import { Button as AntButton, Dropdown, Empty, Table } from "antd";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import type { RunOverview } from "../../../../src/contracts/api";
@@ -160,6 +164,33 @@ function RunDetail({
 			</div>
 			<Alert>{stop.error && message(stop.error)}</Alert>
 			<RunSummary run={run} />
+			{!running && run.caseStatistics && (
+				<section aria-label="案例统计">
+					<h3>案例统计</h3>
+					<Table
+						size="small"
+						dataSource={run.caseStatistics}
+						tableLayout="fixed"
+						pagination={{
+							defaultPageSize: 5,
+							hideOnSinglePage: true,
+							pageSizeOptions: [5, 10, 20, 50],
+						}}
+						locale={{ emptyText: "暂无案例统计" }}
+						columns={Object.entries(columns)
+							.filter(([key]) => key !== "round" || (run.repeatCount ?? 1) > 1)
+							.map(([key, title]) => ({
+								title,
+								dataIndex: key,
+								key,
+								align: key === "name" ? ("left" as const) : ("right" as const),
+								width: key === "name" ? undefined : 120,
+								ellipsis: key === "name",
+							}))}
+					/>
+					<small>{statisticsNote}</small>
+				</section>
+			)}
 			<Tabs
 				onChange={setTab}
 				entries={[
