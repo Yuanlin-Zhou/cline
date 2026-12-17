@@ -1,3 +1,4 @@
+import { parseContextConfig } from "./context-evaluation.js";
 import { parseTokenEncoding, positiveTokens } from "./token-window.js";
 import { parseGrading } from "../modules/grading/schema.js";
 import { parseJudgeBindings } from "../modules/judging/bindings.js";
@@ -147,6 +148,15 @@ function parseMessage(value: unknown, path: string): EvalMessage {
 	return { role: value.role, content: value.content };
 }
 
+function parseAutoContext(value: unknown) {
+	if (!isRecord(value)) throw Error("请填写 Golden context 配置");
+	const { workspaceRoot, ...config } = parseContextConfig({
+		...value,
+		workspaceRoot: "/",
+	});
+	return config;
+}
+
 function parseDefaults(value: unknown): EvalDefaults {
 	if (value !== undefined && !isRecord(value)) {
 		throw new Error("defaults must be an object");
@@ -154,6 +164,9 @@ function parseDefaults(value: unknown): EvalDefaults {
 	const defaults = value ?? {};
 	return {
 		...parseHeaderConfig(defaults, "defaults"),
+		...(defaults.autoContext === undefined
+			? {}
+			: { autoContext: parseAutoContext(defaults.autoContext) }),
 		providerId:
 			readOptionalString(defaults.providerId, "defaults.providerId") ??
 			DEFAULT_PROVIDER_ID,
@@ -242,6 +255,11 @@ function parseCase(value: unknown, index: number): EvalCase {
 			? {}
 			: { reviewTests: parseReviewTests(value.reviewTests) }),
 		workspace: parseWorkspace(value.workspace, `${path}.workspace`),
+		...(value.disableAutoContext === true ? { disableAutoContext: true } : {}),
+		contextEvaluation:
+			value.disableAutoContext === true || value.contextEvaluation === undefined
+				? undefined
+				: parseContextConfig(value.contextEvaluation),
 		fullTaskRuntime: parseFullTaskRuntime(
 			value.fullTaskRuntime,
 			`${path}.fullTaskRuntime`,

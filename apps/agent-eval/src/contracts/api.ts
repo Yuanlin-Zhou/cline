@@ -23,6 +23,9 @@ export type RunOverview = Run & {
 	revision: number;
 	cursor: string;
 	items: ItemSummary[];
+	batchMetrics?: ReturnType<
+		typeof import("../modules/runs/batch-metrics.js").batchMetrics
+	>;
 	caseStatistics?: import("../modules/runs/case-statistics.js").CaseStatistic[];
 	summary: Summary;
 	gradingSummary: ReturnType<

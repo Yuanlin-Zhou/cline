@@ -396,7 +396,7 @@ export async function runEvalSuite(input: {
 		});
 	const shouldIsolate = (c: EvalCase) =>
 		!input.executionOnly &&
-		(!!c.grading ||
+		(!!c.contextEvaluation || !!c.grading ||
 			judgeBindings(c).some((b) => b.config.enabled) ||
 			(c.replayMode === "full-task" &&
 				!!(c.workspace ?? suite.defaults.workspace)));

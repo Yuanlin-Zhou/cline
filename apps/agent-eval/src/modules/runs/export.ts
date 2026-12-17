@@ -76,6 +76,7 @@ export function runCsv(run: RunDetail) {
 			"judge_source_revision",
 			"judge_criteria_outcome",
 			"judge_criteria_results",
+ "context_status", "context_file_coverage", "context_file_precision", "context_line_coverage", "context_line_precision",
 		],
 		...run.items.flatMap((original) => {
 			const scores = judgeResults(original.result);
@@ -142,6 +143,11 @@ export function runCsv(run: RunDetail) {
 					score?.sourceRevision,
 					score?.criteriaOutcome,
 					score?.criteriaResults ? JSON.stringify(score.criteriaResults) : "",
+ i.result?.contextEvaluation?.status,
+ i.result?.contextEvaluation?.metrics?.file?.coverage,
+ i.result?.contextEvaluation?.metrics?.file?.precision,
+ i.result?.contextEvaluation?.metrics?.line?.coverage,
+ i.result?.contextEvaluation?.metrics?.line?.precision,
 				];
 			});
 		}),

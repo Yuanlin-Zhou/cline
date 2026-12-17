@@ -1,3 +1,4 @@
+import { BatchMetrics } from "./batch-metrics";
 import { Button, Modal, Table, Tag } from "antd";
 import { useState } from "react";
 import type { RunOverview } from "../../../../src/contracts/api";
@@ -181,6 +182,7 @@ export function RunSummary({ run }: { run: RunOverview }) {
 					</Button>
 				)}
 			</div>
+			{run.batchMetrics && <BatchMetrics metrics={run.batchMetrics} />}
 			<Modal
 				open={details === "execution"}
 				title="执行统计说明"

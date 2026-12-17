@@ -58,6 +58,10 @@ export type ExecutionRuntimeRecord = {
 };
 
 export type EvalDefaults = HeaderConfig & {
+	autoContext?: Omit<
+		import("./context-evaluation.js").ContextConfig,
+		"workspaceRoot"
+	>;
 	contextWindowTokens?: number;
 	tokenEncoding?: import("./token-window.js").TokenEncoding;
 	fullTaskRuntime?: FullTaskRuntime;
@@ -74,6 +78,8 @@ export type EvalDefaults = HeaderConfig & {
 };
 
 export type EvalCase = HeaderConfig & {
+	disableAutoContext?: boolean;
+	contextEvaluation?: import("./context-evaluation.js").ContextConfig;
 	reviewTests?: import("./review-tests.js").ReviewTest[];
 	fullTaskRuntime?: FullTaskRuntime;
 	badCase?: import("./case-origin.js").BadCase;
@@ -118,6 +124,12 @@ export type AssertionResult = {
 };
 
 export type EvalCaseResult = {
+	toolEffectiveness?: Awaited<
+		ReturnType<
+			typeof import("../modules/tool-effectiveness/report.js").toolReport
+		>
+	>;
+	contextEvaluation?: any;
 	runtime?: ExecutionRuntimeRecord;
 	llmJudge?: import("../modules/judging/types.js").JudgeResult;
 	llmJudges?: import("../modules/judging/bindings.js").BoundJudgeResult[];

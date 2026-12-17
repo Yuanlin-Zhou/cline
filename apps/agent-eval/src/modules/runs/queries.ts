@@ -1,3 +1,4 @@
+import { batchMetrics, itemMetrics } from "./batch-metrics.js";
 import { caseStatistics } from "./case-statistics.js";
 import { randomUUID } from "node:crypto";
 import {
@@ -43,7 +44,16 @@ export class RunViews {
 			const cached = this.cache.get(id);
 			if (cached?.revision === revision) return cached.value;
 			const all = this.store.summaries(id),
-				items = latestAttempts(all);
+				items = latestAttempts(all).map((item) => {
+					// Older projections predate the compact metrics. Recover saved scores on cache miss.
+					if (!item.result || item.evaluationMetrics) return item;
+					return {
+						...item,
+						evaluationMetrics: itemMetrics(
+							this.store.get<RunItem>("item", item.id)?.result,
+						),
+					};
+				});
 			const moduleSummary = Object.fromEntries(
 				[...new Set(all.map((i) => i.moduleName))].map((name) => {
 					const group = all.filter((i) => i.moduleName === name);
@@ -55,6 +65,7 @@ export class RunViews {
 				revision,
 				cursor: this.cursor(id, revision),
 				summary: summarize(all),
+				batchMetrics: batchMetrics(items),
 				caseStatistics: ["queued", "running"].includes(run.status)
 					? undefined
 					: caseStatistics(all),

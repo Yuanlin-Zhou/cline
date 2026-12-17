@@ -2,6 +2,7 @@ import {
 	columns,
 	statisticsNote,
 } from "../../../../src/modules/runs/case-statistics";
+import { percent } from "./batch-metrics";
 import { activityLabel } from "../../../../src/contracts/activity";
 import { useMutation } from "@tanstack/react-query";
 import { Button as AntButton, Dropdown, Empty, Table } from "antd";
@@ -289,6 +290,14 @@ function RunDetail({
 													{modeLabel(item.snapshot.definition.replayMode)} ·{" "}
 													{duration(item.result?.durationMs)}
 												</span>
+												{item.evaluationMetrics?.readStats && (
+													<span className="muted small">
+														读文件重复率{" "}
+														{percent(item.evaluationMetrics.readStats.rate)}（
+														{item.evaluationMetrics.readStats.repeats} /{" "}
+														{item.evaluationMetrics.readStats.total}）
+													</span>
+												)}
 												{item.status === "running" &&
 													item.activity?.type === "workspace.scan" && (
 														<span className="RunItem-phase">

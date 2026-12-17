@@ -1,3 +1,4 @@
+import { Switch, Input } from "antd";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type { EvalDefaults } from "../../../../src/contracts/evaluation";
@@ -18,13 +19,15 @@ import { ConfigEditor } from "./config-editor";
 
 function SettingsForm({ initial }: { initial: EvalDefaults }) {
 	const draft = useDraft(initial);
-	const notice = useNotice();
+	const config = draft.value.autoContext;
+ const [goldText,setGoldText] = useState(JSON.stringify(initial.autoContext?.goldContext ?? [],null,2));
+ const notice = useNotice();
 	const client = useQueryClient();
 	const save = useMutation({
 		mutationFn: async () => {
 			assertValidEditors();
 			const parsed = parseEvalSuite({
-				defaults: draft.value,
+				defaults: config ? {...draft.value,autoContext:{...config,goldContext:JSON.parse(goldText)}} : draft.value,
 				cases: [{ id: "settings", prompt: "settings" }],
 			}).defaults;
 			return send<EvalDefaults>("/api/settings", parsed, "PUT");
@@ -39,7 +42,14 @@ function SettingsForm({ initial }: { initial: EvalDefaults }) {
 	return (
 		<Box title="被测模型与默认执行配置">
 			<ConfigEditor value={draft.value} onChange={draft.setValue} />
-			<Alert>{save.error && message(save.error)}</Alert>
+			<Box title="Golden context">
+    <label><Switch checked={!!config} onChange={enabled=>draft.setValue({...draft.value,autoContext:enabled ? initial.autoContext ?? {instanceId:"",repository:"",baseCommit:"",goldContext:[]} : undefined})}/> 评测结束后自动计算 Golden context</label>
+    {config && <div className="form-grid">
+     {([["instanceId","适用案例 ID"],["repository","原始仓库本地绝对路径"],["baseCommit","原始提交 SHA"]] as const).map(([key,label])=><label key={key}>{label}<Input value={config[key]} onChange={e=>draft.setValue({...draft.value,autoContext:{...config,[key]:e.target.value}})} /></label>)}
+     <label>Gold context 标注（JSON 数组）<Input.TextArea rows={4} value={goldText} onChange={e=>setGoldText(e.target.value)} placeholder={'[{"file":"src/main.py","start_line":1,"end_line":10}]'} /></label>
+    </div>}
+   </Box>
+   <Alert>{save.error && message(save.error)}</Alert>
 			<Button primary disabled={save.isPending} onClick={() => save.mutate()}>
 				{save.isPending ? "保存中…" : "保存运行配置"}
 			</Button>

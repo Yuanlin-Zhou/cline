@@ -1,3 +1,4 @@
+import { validateContextRepository } from "../settings/service.js";
 import type {
 	EvalCase,
 	EvalDefaults,
@@ -30,6 +31,8 @@ export class CatalogService {
 			cases: [body.definition],
 		});
 		validateWorkspacePaths(suite.cases[0], suite.defaults);
+		if (suite.cases[0].contextEvaluation)
+			validateContextRepository(suite.cases[0].contextEvaluation);
 		await resolveVerifiers(suite.cases[0], this.verifiers);
 		return suite;
 	}

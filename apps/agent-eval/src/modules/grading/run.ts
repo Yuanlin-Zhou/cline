@@ -1,3 +1,6 @@
+import {toolReport} from "../tool-effectiveness/report.js";
+import { calculateContext } from "../context-evaluation/service.js";
+import { readSessionInput as readContextSession } from "./session-input.js";
 import { TerminalTrace, errorFields } from "../execution/terminal-trace.js";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -642,7 +645,17 @@ async function executeIsolated(
 	if (definition.llmJudges) result.llmJudges = scores;
 	else if (scores.length) result.llmJudge = scores[0];
 	applyJudgesOutcome(result, scores);
-	trace.next("result.save", { status: result.status });
+	if (definition.contextEvaluation) {
+  try {
+   const session = await readContextSession(directory, result.sessionId);
+   if (session.status !== "ready") throw Error(session.notice);
+   result.contextEvaluation = await calculateContext({config: {...definition.contextEvaluation,
+    workspaceRoot: workspaceInfo.path}, messages: session.messages, issues: session.issues}, input.signal);
+   result.contextEvaluation.config = definition.contextEvaluation;
+  } catch(error) { result.contextEvaluation = {status:"error",issues:[String(error)]}; }
+ }
+ try { result.toolEffectiveness = await toolReport(directory,result.sessionId,workspaceInfo.path); } catch(error) {result.toolEffectiveness = {status:"unavailable",issues:[String(error)],calls:0,turns:0,groups:[]};}
+ trace.next("result.save", { status: result.status });
 	await writeFile(
 		path.join(directory, "execution.json"),
 		JSON.stringify(result, null, 2),

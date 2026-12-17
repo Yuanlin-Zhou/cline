@@ -1,3 +1,4 @@
+import { itemMetrics } from "../../modules/runs/batch-metrics.js";
 import type { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -55,6 +56,7 @@ export function itemSummary(item: RunItem, version: number): ItemSummary {
 	return {
 		summary: true,
 		detailVersion: version,
+		evaluationMetrics: r ? itemMetrics(r) : undefined,
 		toolCallCount: r?.toolCalls?.length,
 		id: item.id,
 		runId: item.runId,

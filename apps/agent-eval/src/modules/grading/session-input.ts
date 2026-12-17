@@ -9,6 +9,11 @@ export async function readSessionInput(
 	active = false,
 	secrets: string[] = [],
 	maxBytes = 32 * 1024 * 1024,
+	inspectSource?: (
+		messages: unknown[],
+		directory: string,
+		limit: number,
+	) => Promise<void>,
 ) {
 	const unavailable = (
 		status: "pending" | "missing" | "unavailable",
@@ -48,7 +53,7 @@ export async function readSessionInput(
 			return unavailable("pending", "会话记录正在更新，请稍后重试。");
 		let raw: { messages?: unknown; sessionId?: unknown; updated_at?: unknown };
 		try {
-			raw = redactValue(JSON.parse(bytes.toString("utf8")), secrets);
+			raw = JSON.parse(bytes.toString("utf8"));
 		} catch {
 			return unavailable(
 				active ? "pending" : "unavailable",
@@ -64,7 +69,15 @@ export async function readSessionInput(
 			);
 		if (raw.sessionId !== undefined && raw.sessionId !== sessionId)
 			return unavailable("unavailable", "会话记录与本次执行不匹配，未读取。");
-		const messages: Record<string, unknown>[] = raw.messages.map((m) =>
+		if (
+			inspectSource &&
+			path.dirname(target) === path.join(root, "session", "sessions", sessionId)
+		)
+			await inspectSource(raw.messages, path.dirname(target), maxBytes);
+		const messages: Record<string, unknown>[] = redactValue(
+			raw.messages,
+			secrets,
+		).map((m) =>
 			m && typeof m === "object"
 				? (m as Record<string, unknown>)
 				: { role: "unknown", content: m },

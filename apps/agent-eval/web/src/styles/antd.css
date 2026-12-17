@@ -324,7 +324,7 @@ body {
 .RepeatReport > .ant-btn { justify-self: start; }
 
 .RunSummary.CompactRunSummary { display:block; padding: 8px 24px; }
-.CompactSummaryRow { display:grid; grid-template-columns: 112px minmax(0,1fr) auto; gap: 20px; align-items:start; padding: 18px 0; }
+.CompactSummaryRow { display:grid; grid-template-columns: 140px minmax(0,1fr) auto; gap: 20px; align-items:start; padding: 18px 0; }
 .CompactSummaryRow + .CompactSummaryRow { border-top:1px solid #edf0f3; }
 .CompactSummaryRow h2 { margin:0; font-size:16px; line-height:32px; }
 .CompactSummaryContent { min-width:0; padding-top:4px; }

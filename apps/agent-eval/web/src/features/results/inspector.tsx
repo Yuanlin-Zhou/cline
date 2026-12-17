@@ -1,3 +1,5 @@
+import {ToolReportPanel} from "./tool-report";
+import { ContextEvaluation } from "./context-evaluation";
 import { useQuery } from "@tanstack/react-query";
 import { Collapse, Empty, Space, Tag } from "antd";
 import { useEffect, useState } from "react";
@@ -186,8 +188,11 @@ export function ItemContent({ runId, item }: { runId: string; item: any }) {
 						: undefined)}
 			</Alert>
 			<Tabs
+                initial="result"
 				onChange={setTab}
 				entries={[
+ ["tools-report","工具效果评估",tab==="tools-report"?<ToolReportPanel key={item.id} item={item} runId={runId}/>:null],
+ ["context", "Golden context", tab === "context" ? <ContextEvaluation key={item.id} runId={runId} item={item} /> : null],
 					[
 						"result",
 						"结果与断言",

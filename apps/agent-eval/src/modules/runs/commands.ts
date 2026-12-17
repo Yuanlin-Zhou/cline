@@ -274,6 +274,9 @@ export class RunCommands {
 		};
 		this.repository.transaction(() => {
 			this.repository.put("run", run.id, run);
+			const autoContext = !input.parentRunId
+				? this.repository.settings().autoContext
+				: undefined;
 			for (let round = 1; round <= repeatCount; round++)
 				for (const source of sources) {
 					const snapshot = structuredClone(source.snapshot);
@@ -291,6 +294,18 @@ export class RunCommands {
 							snapshot.defaults,
 							!!input.parentRunId,
 						);
+					if (
+						autoContext &&
+						!snapshot.definition.disableAutoContext &&
+						snapshot.definition.id === autoContext.instanceId &&
+						!snapshot.definition.contextEvaluation
+					) {
+						snapshot.definition.contextEvaluation = {
+							...structuredClone(autoContext),
+							workspaceRoot:
+								snapshot.definition.cwd || snapshot.defaults.cwd || "/",
+						};
+					}
 					const item: RunItem = {
 						id: randomUUID(),
 						runId: run.id,

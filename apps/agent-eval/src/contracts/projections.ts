@@ -13,6 +13,9 @@ export type CaseSummary = Pick<
 export type ItemSummary = RunItem & {
 	summary: true;
 	detailVersion: number;
+	evaluationMetrics?: ReturnType<
+		typeof import("../modules/runs/batch-metrics.js").itemMetrics
+	>;
 	toolCallCount?: number;
 	outputHash?: string;
 	judgeGroupKey?: string;

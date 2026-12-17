@@ -12,6 +12,7 @@ export function ConfigEditor({
 	workspace = true,
 	caseLayout = false,
 	caseHeaders,
+	caseContext,
 	origin,
 }: {
 	value: EvalDefaults;
@@ -19,6 +20,7 @@ export function ConfigEditor({
 	workspace?: boolean;
 	caseLayout?: boolean;
 	caseHeaders?: ReactNode;
+	caseContext?: ReactNode;
 	origin?: string;
 }) {
 	const field = <K extends keyof EvalDefaults>(key: K, next: EvalDefaults[K]) =>
@@ -288,6 +290,7 @@ export function ConfigEditor({
 						</div>
 					</Card>
 				)}
+				{caseContext}
 				<Disclosure className="Box CaseConfig" open>
 					<DisclosureTitle className="Box-header">
 						<span>模型与高级配置</span>

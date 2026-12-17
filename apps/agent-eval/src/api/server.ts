@@ -1,3 +1,4 @@
+import { contextEvaluationRoutes } from "./routes/context-evaluation.js";
 import path from "node:path";
 import type { Run } from "../contracts/catalog.js";
 import { defaultDataDirectory } from "../infrastructure/filesystem/paths.js";
@@ -112,6 +113,7 @@ export async function createEvalServer(
 			judgingRoutes(context),
 			verifiersRoutes(context),
 			evidenceRoutes(context),
+			contextEvaluationRoutes(context),
 			runsRoutes(context),
 		];
 		// Serialize catalog/scorer mutations through this local server, including reference checks.

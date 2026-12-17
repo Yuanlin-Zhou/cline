@@ -1,3 +1,4 @@
+import { Input, Switch } from "antd";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
@@ -104,6 +105,7 @@ function CaseForm({
 		initial?.moduleId ?? moduleId ?? modules[0]?.id ?? "",
 	);
 	const draft = useDraft({
+		goldText: undefined as string | undefined,
 		definition: structuredClone(
 			initial?.definition ??
 				({
@@ -127,9 +129,41 @@ function CaseForm({
 	const [error, setError] = useState("");
 	const [judgeTrial, setJudgeTrial] = useState(false);
 	const [inlineRun, setInlineRun] = useState<string>();
+	const inherited =
+		!definition.disableAutoContext &&
+		settings.autoContext?.instanceId === definition.id
+			? settings.autoContext
+			: undefined;
+	const context = definition.contextEvaluation ?? inherited;
+	const cwd = definition.cwd || defaults.cwd || "";
+	const goldText =
+		draft.value.goldText ??
+		(context ? JSON.stringify(context.goldContext, null, 2) : "");
+	const localContext = () => ({
+		repository: context?.repository ?? cwd,
+		baseCommit: context?.baseCommit ?? "",
+		goldContext: context?.goldContext ?? [],
+		instanceId: definition.id,
+		workspaceRoot: cwd || "/",
+	});
 	const parsed = () => {
 		assertValidEditors();
-		return parseEvalSuite({ defaults, cases: [definition] });
+		let current = definition;
+		if (definition.contextEvaluation) {
+			let goldContext;
+			try {
+				goldContext = JSON.parse(goldText);
+			} catch {
+				throw Error("Golden context 标注需要有效的 JSON 数组");
+			}
+			if (!Array.isArray(goldContext) || !goldContext.length)
+				throw Error("请至少填写一条 Golden context 标注");
+			current = {
+				...definition,
+				contextEvaluation: { ...localContext(), goldContext },
+			};
+		}
+		return parseEvalSuite({ defaults, cases: [current] });
 	};
 	const save = useMutation({
 		mutationFn: async () => {
@@ -149,10 +183,12 @@ function CaseForm({
 			flushSync(() => {
 				setRecord(value);
 				draft.setValue({
+					goldText: undefined,
 					definition: value.definition,
 					defaults: value.defaults,
 				});
 				draft.markSaved({
+					goldText: undefined,
 					definition: value.definition,
 					defaults: value.defaults,
 				});
@@ -574,6 +610,87 @@ function CaseForm({
 											? "已载入案例保存的配置。"
 											: "已填入当前全局运行配置，可按需修改；保存后作为案例配置。"
 									}
+									caseContext={
+										<Box title="Golden context">
+											<label>
+												<Switch
+													checked={!!context}
+													onChange={(enabled) =>
+														draft.setValue((v) => ({
+															...v,
+															goldText: undefined,
+															definition: {
+																...v.definition,
+																disableAutoContext: enabled ? undefined : true,
+																contextEvaluation: enabled
+																	? localContext()
+																	: undefined,
+															},
+														}))
+													}
+												/>{" "}
+												任务结束后自动计算 Golden context
+											</label>
+											{context && (
+												<div
+													style={{ display: "grid", gap: 12, marginTop: 12 }}
+												>
+													<p className="form-hint">
+														{definition.contextEvaluation
+															? "使用本任务的标注"
+															: "继承运行配置，修改后使用本任务的标注"}
+														。按原始提交核验轨迹中读取的代码。
+													</p>
+													{(
+														[
+															["repository", "原始仓库本地绝对路径"],
+															["baseCommit", "原始提交 SHA"],
+														] as const
+													).map(([key, label]) => (
+														<label key={key}>
+															{label}
+															<Input
+																value={context[key]}
+																onChange={(e) =>
+																	setDefinition({
+																		...definition,
+																		contextEvaluation: {
+																			...localContext(),
+																			[key]: e.target.value,
+																		},
+																	})
+																}
+															/>
+														</label>
+													))}
+													<label>
+														Gold context 标注（JSON 数组）
+														<Input.TextArea
+															autoSize={{ minRows: 4, maxRows: 12 }}
+															value={goldText}
+															placeholder={
+																'[{"file":"src/main.py","start_line":1,"end_line":10}]'
+															}
+															onChange={(e) =>
+																draft.setValue((v) => ({
+																	...v,
+																	goldText: e.target.value,
+																	definition: {
+																		...v.definition,
+																		contextEvaluation: localContext(),
+																	},
+																}))
+															}
+														/>
+													</label>
+													<p className="form-hint">
+														每项填写仓库相对路径 file 和起止行
+														start_line、end_line，行号从 1 开始。
+													</p>
+												</div>
+											)}
+										</Box>
+									}
 									caseHeaders={
 										<section className="ConfigGroup">
 											<p className="form-hint">
@@ -611,6 +728,7 @@ function CaseForm({
 									}}
 									onChange={(next) =>
 										draft.setValue((v) => ({
+											...v,
 											defaults: next,
 											definition: {
 												...v.definition,

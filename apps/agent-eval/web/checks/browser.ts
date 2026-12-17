@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { type APIRequestContext, expect, test } from "@playwright/test";
 
 const port = Number(process.env.EVAL_BROWSER_PORT ?? 3310);
@@ -1725,4 +1726,305 @@ test("exact workspace exclusions persist in settings and full task editor", asyn
 		await input.scrollIntoViewIfNeeded();
 		await page.screenshot({ path: testInfo.outputPath(`scope-${target}.png`) });
 	}
+});
+
+test("Golden context uses original commit and supports retry", async ({
+	page,
+	request,
+}, testInfo) => {
+	const { mkdtemp, writeFile } = await import("node:fs/promises");
+	const { tmpdir } = await import("node:os");
+	const { execFileSync } = await import("node:child_process");
+	const repo = await mkdtemp(`${tmpdir()}/context-browser-`);
+	const git = (...args: string[]) =>
+		execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" }).trim();
+	git("init", "-q");
+	git("config", "user.name", "Test");
+	git("config", "user.email", "test@example.com");
+	await writeFile(`${repo}/a.py`, "original = 1\nsecond = 2\n");
+	git("add", "a.py");
+	git("commit", "-qm", "baseline");
+	const commit = git("rev-parse", "HEAD");
+	await writeFile(`${repo}/a.py`, "modified = 99\n");
+	const { item } = await seed(request, "Golden context 验收");
+	const run = await send(request, "/api/runs", { caseIds: [item.id] });
+	let detail: any;
+	await expect
+		.poll(
+			async () => {
+				detail = await (await request.get(`/api/runs/${run.id}`)).json();
+				return detail.status;
+			},
+			{ timeout: 60000 },
+		)
+		.not.toMatch(/queued|running/);
+	await page.goto(`/#/run/${run.id}`);
+	await page.getByText("Golden context", { exact: true }).click();
+	await expect(page.getByText("尚未计算。", { exact: false })).toBeVisible();
+	await page.getByRole("button", { name: "计算指标", exact: true }).click();
+	await expect(page.getByRole("alert").last()).toBeVisible();
+	await page.getByLabel("原始仓库路径", { exact: false }).fill(repo);
+	await page.getByLabel("原始提交 SHA").fill(commit);
+	await page.getByLabel("轨迹中的工作区根路径").fill("/agent");
+	await page
+		.getByLabel("Gold context 标注", { exact: false })
+		.fill('[{"file":"a.py","start_line":1,"end_line":2}]');
+	const messages = [
+		{
+			content: [
+				{ type: "tool_use", id: "read1", name: "read_files", input: {} },
+			],
+		},
+		{
+			content: [
+				{
+					type: "tool_result",
+					tool_use_id: "read1",
+					content: [
+						{ query: "/agent/a.py", result: "1 | original = 1", success: true },
+					],
+				},
+			],
+		},
+	];
+	await page.locator('input[type="file"]').setInputFiles({
+		name: "session.messages.json",
+		mimeType: "application/json",
+		buffer: Buffer.from(JSON.stringify({ messages })),
+	});
+	await page.getByRole("button", { name: "计算指标", exact: true }).click();
+	await expect(page.getByText("50.00%", { exact: true })).toBeVisible({
+		timeout: 30000,
+	});
+	const summary = page.getByRole("region", { name: "批次摘要" });
+	await expect(summary).toContainText("文件平均覆盖率 100.00%");
+	await summary.getByRole("button", { name: "展开明细" }).click();
+	await expect(
+		summary.getByRole("row").filter({ hasText: "行" }),
+	).toContainText("50.00%");
+	await summary.screenshot({ path: testInfo.outputPath("averages.png") });
+	await summary.getByRole("button", { name: "收起明细" }).click();
+	await page.screenshot({
+		path: testInfo.outputPath("golden-context-desktop.png"),
+		fullPage: true,
+	});
+	await page.reload();
+	await page.getByText("Golden context", { exact: true }).click();
+	await expect(page.getByText("50.00%", { exact: true })).toBeVisible();
+	const result = await (
+		await request.get(
+			`/api/runs/${run.id}/items/${detail.items[0].id}/context-evaluation`,
+		)
+	).json();
+	expect(result.baseCommit).toBe(commit);
+	expect(result.metrics.line.coverage).toBe(0.5);
+});
+
+test("Golden context settings persist local repository and freeze automatic calculation", async ({
+	page,
+	request,
+}, testInfo) => {
+	const { item } = await seed(request, "自动指标");
+	const { execFileSync } = await import("node:child_process");
+	const repo = execFileSync("git", ["rev-parse", "--show-toplevel"], {
+		encoding: "utf8",
+	}).trim();
+	const commit = execFileSync("git", ["rev-parse", "HEAD"], {
+		encoding: "utf8",
+	}).trim();
+	await page.goto("/#/settings");
+	const toggle = page.getByRole("switch", {
+		name: "评测结束后自动计算 Golden context",
+	});
+	await toggle.check();
+	await page.getByLabel("适用案例 ID").fill(item.definition.id);
+	await page.getByLabel("原始仓库本地绝对路径").fill(repo);
+	await page.getByLabel("原始提交 SHA").fill(commit);
+	await page
+		.getByLabel("Gold context 标注（JSON 数组）")
+		.fill('[{"file":"README.md","start_line":1,"end_line":2}]');
+	await Promise.all([
+		page.waitForResponse(
+			(r) =>
+				r.url().endsWith("/api/settings") &&
+				r.request().method() === "PUT" &&
+				r.ok(),
+		),
+		page.getByRole("button", { name: "保存运行配置" }).click(),
+	]);
+	await page.reload();
+	await expect(toggle).toBeChecked();
+	await toggle.scrollIntoViewIfNeeded();
+	await page.screenshot({ path: testInfo.outputPath("settings.png") });
+	const run = await send(request, "/api/runs", { caseIds: [item.id] });
+	let detail: any;
+	await expect
+		.poll(async () => {
+			detail = await (await request.get("/api/runs/" + run.id)).json();
+			return detail.status;
+		})
+		.toBe("completed");
+	const full = await (
+		await request.get("/api/runs/" + run.id + "/items/" + detail.items[0].id)
+	).json();
+	expect(full.snapshot.definition.contextEvaluation.baseCommit).toBe(commit);
+	// This single-turn mock returns text only. The calculator must run and report the missing evidence.
+	expect(full.result.contextEvaluation.status).toBe("error");
+});
+
+test("tool effectiveness report downloads visible repeats", async ({
+	page,
+	request,
+}, testInfo) => {
+	const { item } = await seed(request, "工具效果验收");
+	const run = await send(request, "/api/runs", { caseIds: [item.id] });
+	await expect
+		.poll(
+			async () =>
+				(await (await request.get("/api/runs/" + run.id)).json()).status,
+		)
+		.toBe("completed");
+	await page.goto("/#/run/" + run.id);
+	await page.getByText("工具效果评估", { exact: true }).click();
+	await expect(page.getByText("当前可见轨迹未观察到重复调用")).toBeVisible();
+	await page.getByRole("button", { name: "重新分析" }).click();
+	await expect(page.getByRole("button", { name: "重新分析" })).toBeEnabled();
+	const summary = page.getByRole("region", { name: "批次摘要" });
+	await expect(summary).toContainText("平均 —");
+	await summary.screenshot({ path: testInfo.outputPath("empty-averages.png") });
+	const overview = await (
+		await request.get(`/api/runs/${run.id}/overview`)
+	).json();
+	overview.batchMetrics.reads = { rate: 0.5, count: 1 };
+	overview.items[0].evaluationMetrics.readStats = {
+		rate: 0.5,
+		total: 2,
+		repeats: 1,
+	};
+	await page.route("**/changes?cursor=*", (route) =>
+		route.fulfill({ json: overview }),
+	);
+	await page.route("**/items/*/tool-effectiveness", (route) =>
+		route.fulfill({
+			json: {
+				status: "ready",
+				issues: [],
+				boundary: 4,
+				readStats: { rate: 0.5, total: 2, repeats: 1 },
+				turns: 3,
+				calls: 2,
+				groups: [
+					{
+						kind: "同文件重读",
+						name: "read_files",
+						file: "src/main.py",
+						signature: "",
+						total: 2,
+						repeats: 1,
+						events: [
+							{ turn: 1 },
+							{
+								turn: 3,
+								previousTurn: 1,
+								boundary: 4,
+								compression: "压缩后再次读取",
+								request: "全文",
+								returned: "完整",
+								reason: "证据不足",
+								source: "—",
+							},
+						],
+					},
+				],
+			},
+		}),
+	);
+	await page.getByRole("button", { name: "重新分析" }).click();
+	await expect(page.getByText("压缩后再次读取", { exact: true })).toBeVisible();
+	const downloaded = page.waitForEvent("download");
+	await page.getByRole("button", { name: "下载 CSV" }).click();
+	await expect(summary).toContainText("平均 50.00%");
+	await expect(page.getByText(/读文件重复率 50.00%/)).toHaveCount(2);
+	await summary.screenshot({ path: testInfo.outputPath("read-averages.png") });
+	const csv = await downloaded;
+	expect(csv.suggestedFilename()).toBe("tool-effectiveness.csv");
+	expect(await readFile(await csv.path(), "utf8")).toContain(
+		'"src/main.py","压缩后再次读取","1","3","4"',
+	);
+	await page.screenshot({
+		path: testInfo.outputPath("tool-report.png"),
+		fullPage: true,
+	});
+});
+
+test("case golden configuration saves, overrides and disables global", async ({
+	page,
+	request,
+}, info) => {
+	const { item } = await seed(request, "任务标注");
+	const { execFileSync } = await import("node:child_process");
+	const git = (arg: string) =>
+		execFileSync("git", ["rev-parse", arg], { encoding: "utf8" }).trim();
+	const repository = git("--show-toplevel"),
+		baseCommit = git("HEAD");
+	const globalConfig = {
+		instanceId: item.definition.id,
+		repository,
+		baseCommit,
+		goldContext: [{ file: "README.md", start_line: 1, end_line: 2 }],
+	};
+	await send(
+		request,
+		"/api/settings",
+		{ ...defaults, autoContext: globalConfig },
+		"PUT",
+	);
+	await page.goto("/#/case/" + item.id);
+	const open = () =>
+		page.getByRole("tab", { name: "配置", exact: true }).click();
+	await open();
+	const toggle = page.getByRole("switch", {
+		name: "任务结束后自动计算 Golden context",
+	});
+	await expect(toggle).toBeChecked();
+	const gold = page.getByLabel("Gold context 标注（JSON 数组）");
+	const save = page.getByRole("button", { name: "保存", exact: true });
+	const persist = async () =>
+		Promise.all([
+			page.waitForResponse(
+				(r) =>
+					r.url().endsWith("/api/cases/" + item.id) &&
+					r.request().method() === "PUT" &&
+					r.ok(),
+			),
+			save.click(),
+		]);
+	await gold.fill("bad");
+	await save.click();
+	await expect(page.getByText(/需要有效的 JSON 数组/).first()).toBeVisible();
+	await gold.fill('[{"file":"README.md","start_line":1,"end_line":3}]');
+	await persist();
+	await page.reload();
+	await open();
+	await expect(gold).toHaveValue(/"end_line": 3/);
+	await gold.scrollIntoViewIfNeeded();
+	await page.screenshot({ path: info.outputPath("case-context.png") });
+	const snapshot = async () => {
+		const run = await send(request, "/api/runs", { caseIds: [item.id] });
+		const detail = await (await request.get("/api/runs/" + run.id)).json();
+		return (
+			await (
+				await request.get(
+					"/api/runs/" + run.id + "/items/" + detail.items[0].id,
+				)
+			).json()
+		).snapshot.definition;
+	};
+	expect((await snapshot()).contextEvaluation.goldContext[0].end_line).toBe(3);
+	await toggle.uncheck();
+	await persist();
+	await page.reload();
+	await open();
+	await expect(toggle).not.toBeChecked();
+	expect((await snapshot()).contextEvaluation).toBeUndefined();
 });
